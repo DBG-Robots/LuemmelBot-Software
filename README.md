@@ -1,21 +1,43 @@
-# edu_drive_ros2
+# edu_drive_ros2 (DBG-Robots fork for the LümmelBot)
 
-> **DBG-Robots fork for the LümmelBot** (based on the upstream state of 2026-12-07). Changes compared to upstream:
-> - Configurable controller profiles (`teleop.*` parameters, `TeleopInputHandler`), written by `scripts/setup_controller.py`.
-> - Configurable topic for velocity commands (`cmdVelTopic`).
-> - Battery state estimation from the pack voltage (NiMH), published as `sensor_msgs/BatteryState`.
-> - Parameters for a six-wheel skid steer robot with three motor controllers, and the node runs as `luemmelbot_node` in the `luemmelbot` namespace by default.
->
-> Some values in `parameter/edu_drive.yaml` are temporary and marked with `TEMP`. Hardware, CAD and documentation: [LuemmelBot](https://github.com/DBG-Robots/LuemmelBot). The license stays that of the original (BSD-3-Clause).
-
-This package comprises a ROS2 interface for EduArt's generic drive concept.
-It covers several kinematic concepts: Differential drive, Mecanum steering and Skid steering.
-All three can be used in dependency of the mounted wheels and the configuration of YAML parameters.
+ROS 2 driver for EduArt's generic drive concept (Differential drive, Mecanum and skid steering), adapted for the LümmelBot, the six-wheel RMRC robot of the DBG-Robots team. This is a fork of [EduArt-Robotik/edu_drive_ros2](https://github.com/EduArt-Robotik/edu_drive_ros2). The original documentation is kept below. Hardware, CAD and documentation of the robot are in [LuemmelBot](https://github.com/DBG-Robots/LuemmelBot).
 
 <p align="center">
-  <img src="images/Prototype_yellow.jpg" width="90%"/>
-  <br><em>Fig.: Robot prototype using the Free Kinematic Kit.</em>
+  <img src="images/Prototype_yellow.jpg" width="70%"/>
+  <br><em>Fig.: Robot prototype using the Free Kinematic Kit (upstream).</em>
 </p>
+
+## Changes in this fork
+
+Based on the upstream state of 2026-12-07. Everything not listed here is unchanged.
+
+### Controller profiles
+
+The joystick mapping is no longer fixed. A controller profile (`teleop.*` parameters) assigns axes and buttons to driving, steering, enable and forward/reverse. If `teleop.enabled` is set, the profile replaces the built-in mapping; the joy topic is set with `teleop.joyTopic`. The profile is written by an interactive script, once per controller:
+
+```bash
+ros2 run edu_drive_ros2 setup_controller.py --name radiomaster
+```
+
+A running `joy_node` is needed. The script asks you to move sticks and press buttons and writes `~/.config/luemmelbot/controllers/<name>.yaml`. `edu_drive.launch.py` loads the file named by `EDU_CONTROLLER_PROFILE`, or `controllers/radiomaster.yaml` if the variable is not set.
+
+### Velocity command topic
+
+`cmdVelTopic` sets the topic for `geometry_msgs/Twist` commands (default `vel/teleop`). A leading `/` makes the name absolute, so it ignores the namespace.
+
+### Battery state
+
+For the 16-cell NiMH pack the node estimates the state of charge from the pack voltage and publishes `sensor_msgs/BatteryState` on `battery` and the percentage on `batteryPercent`. The voltage is compensated for the load and mapped to a charge through a configurable curve. A charger on the rail is detected and reported as charging. The temperature is not published, because the board does not expose the NTC. All parameters are under `battery.*` in `parameter/edu_drive.yaml`, the internal resistance is an estimate and should be recalibrated under load.
+
+### Six-wheel robot
+
+`parameter/edu_drive.yaml` describes the LümmelBot: three motor controllers (front, middle, rear), skid steer kinematics, wheel diameter 115 mm, track 235 mm. Some values are temporary and marked `TEMP` in the file. The node runs as `luemmelbot_node` in the `luemmelbot` namespace by default, `EDU_ROBOT_NAMESPACE` overrides this.
+
+## Planned
+
+Changes we are working on or want to add are listed here before they are merged.
+
+- (nothing yet)
 
 ## Table of Contents
 - [Launching the Robot](#launching-the-robot)
@@ -23,16 +45,7 @@ All three can be used in dependency of the mounted wheels and the configuration 
 - [Calculation of the kinematic parameters](#calculation-of-the-kinematic-parameters)
 - [Setting up a Raspberry Pi from scratch](#setting-up-a-raspberry-pi-from-scratch)
 - [Free Kinematics Kit](#free-kinematics-kit)
-  - [Electrical Interface](#electrical-interface)
-  - [Software Interface](#software-interface)
-  - [What do I need to build my own EduArt robot?](#what-do-i-need-to-build-my-own-eduart-robot)
-  - [Make your robot wireless](#make-your-robot-wireless)
 - [Troubleshooting](#troubleshooting)
-  - [Debugging the ROS Node](#debugging-the-ros-node)
-  - [🚫 The robot does not drive](#-the-robot-does-not-drive)
-  - [🚫 Wheels rotate at full speed and don't respond to velocity commands](#-wheels-rotate-at-full-speed-and-dont-respond-to-velocity-commands)
-  - [🚫 Wheels rotate in the wrong direction](#-wheels-rotate-in-the-wrong-direction)
-  - [🚫 The enable signal is sometimes reset for no reason](#-the-enable-signal-is-sometimes-reset-for-no-reason)
 
 ## Launching the Robot
 In order to run the robot, you need to launch the appropriate launch file.
@@ -554,75 +567,33 @@ Replace the program path `program` with the executable path printed by gdbserver
 Select your debug configuration and press the green start button in the Debug view.
 Now you can set breakpoints and step through the running ROS node.
 
+### The robot does not drive
 
+The robot stays still although velocity commands are sent. Possible causes are the power supply, the emergency stop, communication and the motor controller configuration.
 
-### 🚫 The robot does not drive
-> **Error:**
-> The robot remains stationary even when velocity commands are sent.
-> This can be caused by power supply issues, emergency stop activation, communication problems, or incorrect motor controller configuration.
+1. Unplug the charger. It must not be connected during operation.
+2. Check the emergency stop. The LED on the power management board must be on. If it is off, make sure the button is not pressed and check its wiring.
+3. Check communication. After enabling the robot, the LED on each motor controller blinks when velocity messages arrive. If the LEDs stay off, send an `enable` command. If they light up briefly and then turn off, send velocity commands at 10 Hz or more, otherwise the controllers disable themselves for safety.
+4. If two motors behave differently from the rest, check the DIP switches on all motor controllers. The settings are in the motor controller documentation.
 
-**1. Check power supply configuration**
-   - The charger **must not** be plugged in during operation
-   - **Action:** Remove the charger if connected
+### Wheels rotate at full speed and ignore velocity commands
 
-**2. Verify emergency stop system**
-   - The emergency stop LED on the PowerManagement Board must be illuminated
-   - **If LED is off:**
-     - Ensure the emergency stop button is not pressed
-     - Verify the emergency stop button wiring is correct
+This usually means the encoder polarity is wrong. With reversed encoder wiring the controller cannot regulate the speed and the motor runs uncontrolled. In `edu_drive.yaml`, toggle `invertEnc` (0 to 1 or 1 to 0) for the affected motors and restart. The value is the same for all motors of one hardware type.
 
-**3. Check motor controller communication**
-   - After enabling the robot, observe the LED on each MotorController shield
-   - The LED should blink when receiving velocity messages
-   - **If LEDs are constantly off:**
-     - Verify that you are sending an `enable` command to the robot
-   - **If LEDs light up briefly then turn off:**
-     - Ensure velocity commands are sent at sufficient frequency (minimum 10 Hz)
-     - Motor controllers automatically disable for safety if commands are too infrequent
+### Wheels rotate in the wrong direction
 
-**4. Verify motor controller configuration**
-   - If two motors don't behave as expected, check the DIP switches on all shields for correct configuration
-   - Refer to the motor controller documentation for proper DIP switch settings based on your hardware setup
+Each motor has its own kinematic row, a three-element vector. For the motors that turn the wrong way, invert the sign of all three values, for example `[20.0, -20.0, -6.0]` becomes `[-20.0, 20.0, 6.0]`, and restart.
 
+### The enable signal is sometimes reset
 
-### 🚫 Wheels rotate at full speed and don't respond to velocity commands
-> **Error:**
-> This behavior typically indicates an encoder polarity problem.
-> When encoders are wired with reversed polarity, the controller cannot properly regulate motor speed, causing motors to spin uncontrolled.
+If the motors stop responding while driving and work again after sending `enable`, the joystick messages arrive too irregularly. Raise the repeat rate of the joy node:
 
-**1. Adjust encoder inversion parameter**
-   - Open your robot's configuration YAML file (e.g., `edu_drive.yaml`) and locate the `invertEnc` parameter for the affected motors
-   - Toggle the value of the affected motors:
-     - Change `0` to `1`
-     - Change `1` to `0`
-   - Save the file and restart the robot
-   > The `invertEnc` parameter is the same for all motors of a hardware type.
-   > If all motors are the same, the parameter must also be the same for all motors.
-
-### 🚫 Wheels rotate in the wrong direction
-> **Error:**
-> You have calculated the kinematic matrix for your robot but some wheels rotate in the wrong direction.
-
-**1. Invert the sign of all elements of the kinematic rows of the affected motors**
-   - Open your robot's configuration YAML file (e.g., `edu_drive.yaml`) and locate the `kinematics` parameter for each affected motor
-   - Invert the sign of all three values in the kinematic vector:
-     - For example, change `[20.0, -20.0, -6.0]` to `[-20.0, 20.0, 6.0]`
-   - Save the file and restart the robot
-   > Each motor has its own kinematic row (a three-dimensional vector).
-   > Only modify the rows for motors that rotate in the wrong direction.
-
-### 🚫 The enable signal is sometimes reset for no reason
-> **Error:**
-> Sometimes, for example while driving, the motors stop responding. If you then resend the enable signal, everything works again.
-
-**1. Increase the update rate of the sent joystick messages**
-  - Add the autorepeat_rate parameter when starting the joy node, e.g.
 ```bash
 ros2 run joy joy_node --ros-args -p autorepeat_rate:=25.0 --remap joy:=YOUR_DESIRED_TOPIC
 ```
 
-**2. Change to joy_linux_node**
-  - joy_node might not send messages equidistantly. We have observed dropped messages, i.e., a large jitter. Install and use the package joy_linux instead.
+If that is not enough, use `joy_linux_node`, which sends messages at more even intervals:
+
 ```bash
 sudo apt install ros-$ROS_DISTRO-joy-linux
 ros2 run joy_linux joy_linux_node --ros-args -p autorepeat_rate:=25.0 --remap joy:=YOUR_DESIRED_TOPIC
