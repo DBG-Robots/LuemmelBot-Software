@@ -23,10 +23,10 @@ def generate_launch_description():
     edu_drive = Node(
       package='edu_drive_ros2',
       executable='edu_drive_ros2_node',
-      name='edu_drive_ros2_node',
+      name='luemmelbot_node',
       parameters=[parameter_file] + ([profile_file] if os.path.exists(profile_file) else []),
       #prefix=['gdbserver localhost:3210'],
-      namespace=os.environ.get('EDU_ROBOT_NAMESPACE', "eduard"),
+      namespace=os.environ.get('EDU_ROBOT_NAMESPACE', "luemmelbot"),
       output='screen'
     )  
     
