@@ -13,6 +13,21 @@
     antiWindup: 1
     responseMode: 0
 
+    # Battery estimation (voltage based, NiMH). Needs usingPowerManagementBoard: true
+    battery:
+      cells: 16                 # 19.2 V NiMH pack = 16 cells
+      capacityAh: 0.0           # rated capacity, 0 = unknown (then no charge/capacity values are published)
+      cellVoltageEmpty: 1.09    # V/cell treated as 0 % (17.5 V = power management cutoff)
+      cellVoltageFull: 1.40     # V/cell treated as 100 % (resting)
+      chargerDetectCellVoltage: 1.50  # V/cell above which a charger is assumed -> status CHARGING, no percentage
+      warnPercent: 20.0
+      filterAlpha: 0.1          # low pass on the voltage (1 = off)
+      publishRateHz: 1.0
+      internalResistanceOhm: 0.6   # load compensation V_oc = V + I*R (estimated from a free-wheel test, recalibrate under real load)
+      loadCurrentThresholdA: 0.2   # above this current the percentage may only fall
+      curveCellVoltage: [1.09, 1.14, 1.18, 1.21, 1.24, 1.26, 1.28, 1.31, 1.34, 1.37, 1.40]  # generic NiMH resting curve
+      curvePercent: [0.0, 5.0, 10.0, 20.0, 35.0, 50.0, 62.0, 78.0, 90.0, 96.0, 100.0]
+
     controllers: 2
     
     controller0:

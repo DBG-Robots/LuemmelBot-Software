@@ -1,6 +1,8 @@
 #include "EduDrive.h"
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <fcntl.h>
 #include <linux/gpio.h>
 #include <stdexcept>
@@ -142,6 +144,37 @@ void EduDrive::initDrive(
   // Publisher of power management shield
   _pubVoltagePwrMgmt = this->create_publisher<std_msgs::msg::Float32>("voltagePwrMgmt", 1);
   _pubCurrentPwrMgmt = this->create_publisher<std_msgs::msg::Float32>("currentPwrMgmt", 1);
+
+  // Battery estimation
+  if (_using_pwr_mgmt)
+  {
+    _batCells        = this->declare_parameter("battery.cells", 16);
+    _batCapacityAh   = this->declare_parameter("battery.capacityAh", 0.0);
+    _batCellVEmpty   = this->declare_parameter("battery.cellVoltageEmpty", 1.09);
+    _batCellVFull    = this->declare_parameter("battery.cellVoltageFull", 1.40);
+    _batChargerCellV = this->declare_parameter("battery.chargerDetectCellVoltage", 1.50);
+    _batWarnPercent  = this->declare_parameter("battery.warnPercent", 20.0);
+    _batFilterAlpha  = this->declare_parameter("battery.filterAlpha", 0.1);
+    _batResistance   = this->declare_parameter("battery.internalResistanceOhm", 0.6);
+    _batLoadAmps     = this->declare_parameter("battery.loadCurrentThresholdA", 0.2);
+    _batCurveV       = this->declare_parameter("battery.curveCellVoltage",
+      std::vector<double>{1.09, 1.14, 1.18, 1.21, 1.24, 1.26, 1.28, 1.31, 1.34, 1.37, 1.40});
+    _batCurveP       = this->declare_parameter("battery.curvePercent",
+      std::vector<double>{0.0, 5.0, 10.0, 20.0, 35.0, 50.0, 62.0, 78.0, 90.0, 96.0, 100.0});
+    if (_batCurveV.size() != _batCurveP.size() || _batCurveV.size() < 2)
+    {
+      RCLCPP_ERROR(this->get_logger(), "#EduDrive battery curve invalid, using linear");
+      _batCurveV = {_batCellVEmpty, _batCellVFull};
+      _batCurveP = {0.0, 100.0};
+    }
+    const double rateHz = this->declare_parameter("battery.publishRateHz", 1.0);
+
+    _pubBatteryState   = this->create_publisher<sensor_msgs::msg::BatteryState>("battery", 1);
+    _pubBatteryPercent = this->create_publisher<std_msgs::msg::Float32>("batteryPercent", 1);
+    _batteryTimer      = this->create_wall_timer(
+      std::chrono::milliseconds(static_cast<int>(1000.0 / std::max(rateHz, 0.1))),
+      std::bind(&EduDrive::batteryWorker, this));
+  }
 
   // Broadcaster for odometry data
   _tf_broadcaster = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
@@ -488,6 +521,87 @@ void EduDrive::hardwareWorker()
   std_msgs::msg::Float32 msgCurrentPwrMgmt;
   msgCurrentPwrMgmt.data = static_cast<float>(_pwr_mgmt->getCurrent());
   _pubCurrentPwrMgmt->publish(msgCurrentPwrMgmt);
+}
+
+void EduDrive::batteryWorker()
+{
+  using sensor_msgs::msg::BatteryState;
+  const float nan      = std::numeric_limits<float>::quiet_NaN();
+  const double voltage = _pwr_mgmt->getVoltage();
+  const double current = _pwr_mgmt->getCurrent();
+
+  BatteryState msg;
+  msg.header.stamp    = this->get_clock()->now();
+  msg.header.frame_id = "battery";
+  msg.voltage         = static_cast<float>(voltage);
+  msg.current         = static_cast<float>(current);
+  msg.temperature     = nan; // battery NTC is not exposed by the power management board interface
+  msg.charge          = nan;
+  msg.capacity        = nan;
+  msg.design_capacity = _batCapacityAh > 0.0 ? static_cast<float>(_batCapacityAh) : nan;
+  msg.percentage      = nan;
+  msg.power_supply_status     = BatteryState::POWER_SUPPLY_STATUS_UNKNOWN;
+  msg.power_supply_health     = BatteryState::POWER_SUPPLY_HEALTH_UNKNOWN;
+  msg.power_supply_technology = BatteryState::POWER_SUPPLY_TECHNOLOGY_NIMH;
+  msg.present                 = voltage > 3.0;
+  msg.location                = "power_management_board";
+
+  std_msgs::msg::Float32 msgPercent;
+  msgPercent.data = nan;
+
+  if (msg.present)
+  {
+    const bool charger = voltage > _batCells * _batChargerCellV;
+    if (charger)
+    {
+      // Rail is driven by the charger, the reading does not represent the pack. Restart filtering after unplugging.
+      msg.power_supply_status = BatteryState::POWER_SUPPLY_STATUS_CHARGING;
+      _batFilterInit          = false;
+    }
+    else
+    {
+      msg.power_supply_status = BatteryState::POWER_SUPPLY_STATUS_DISCHARGING;
+      // Load compensation: estimate the resting (open circuit) voltage from the loaded reading
+      const double ocv = voltage + std::max(0.0, current) * _batResistance;
+      _batVoltageFiltered = _batFilterInit ? (1.0 - _batFilterAlpha) * _batVoltageFiltered + _batFilterAlpha * ocv : ocv;
+
+      const double cellV = _batVoltageFiltered / _batCells;
+      double pct;
+      if (cellV <= _batCurveV.front())
+        pct = _batCurveP.front();
+      else if (cellV >= _batCurveV.back())
+        pct = _batCurveP.back();
+      else
+      {
+        size_t i = 1;
+        while (_batCurveV[i] < cellV) ++i;
+        const double t = (cellV - _batCurveV[i - 1]) / (_batCurveV[i] - _batCurveV[i - 1]);
+        pct            = _batCurveP[i - 1] + t * (_batCurveP[i] - _batCurveP[i - 1]);
+      }
+      // Under load the estimate must not rise (sag recovery / noise); at rest it may follow the voltage
+      if (!_batFilterInit)
+        _batPercentFiltered = pct;
+      else if (current > _batLoadAmps)
+        _batPercentFiltered = std::min(_batPercentFiltered, pct);
+      else
+        _batPercentFiltered = pct;
+      _batFilterInit = true;
+
+      const double frac = std::clamp(_batPercentFiltered / 100.0, 0.0, 1.0);
+      msg.percentage    = static_cast<float>(frac);
+      msgPercent.data   = static_cast<float>(frac * 100.0);
+      if (_batCapacityAh > 0.0)
+        msg.charge = static_cast<float>(frac * _batCapacityAh);
+
+      if (frac * 100.0 < _batWarnPercent)
+        RCLCPP_WARN_THROTTLE(
+          this->get_logger(), *this->get_clock(), 30000, "#EduDrive Low battery: %.1f V (~%.0f %%)",
+          _batVoltageFiltered, frac * 100.0);
+    }
+  }
+
+  _pubBatteryState->publish(msg);
+  _pubBatteryPercent->publish(msgPercent);
 }
 
 void EduDrive::checkLaggyConnection()

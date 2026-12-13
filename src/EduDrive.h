@@ -8,6 +8,7 @@
 #include "geometry_msgs/msg/twist.hpp"
 #include "rclcpp/publisher.hpp"
 #include "rclcpp/rclcpp.hpp"
+#include "sensor_msgs/msg/battery_state.hpp"
 #include "sensor_msgs/msg/imu.hpp"
 #include "sensor_msgs/msg/joy.hpp"
 #include "std_msgs/msg/byte_multi_array.hpp"
@@ -101,6 +102,9 @@ private:
 
   void hardwareWorker();
 
+  /** @brief Estimate and publish battery state (voltage based, NiMH) */
+  void batteryWorker();
+
   void checkLaggyConnection();
 
   int gpio_write(const char* dev_name, int offset, int value);
@@ -137,6 +141,25 @@ private:
   // Data available from power management board
   rclcpp::Publisher<std_msgs::msg::Float32>::SharedPtr _pubVoltagePwrMgmt;
   rclcpp::Publisher<std_msgs::msg::Float32>::SharedPtr _pubCurrentPwrMgmt;
+
+  // Battery estimation (parameters are declared as battery.*)
+  rclcpp::Publisher<sensor_msgs::msg::BatteryState>::SharedPtr _pubBatteryState;
+  rclcpp::Publisher<std_msgs::msg::Float32>::SharedPtr _pubBatteryPercent;
+  rclcpp::TimerBase::SharedPtr _batteryTimer;
+  int _batCells             = 16;
+  double _batCapacityAh     = 0.0;  // 0 = unknown
+  double _batCellVEmpty     = 1.09; // per cell, ~ 17.5 V cutoff of the power management board for 16 cells
+  double _batCellVFull      = 1.40; // per cell, resting voltage of a full pack
+  double _batChargerCellV   = 1.50; // per cell, above this a charger / external supply is assumed
+  double _batWarnPercent    = 20.0;
+  double _batFilterAlpha    = 0.1;
+  double _batVoltageFiltered = 0.0;
+  bool _batFilterInit       = false;
+  double _batResistance     = 0.6;  // ohm, pack + wiring internal resistance (load compensation)
+  std::vector<double> _batCurveV;   // per cell resting voltage points
+  std::vector<double> _batCurveP;   // matching state of charge in percent
+  double _batPercentFiltered = 100.0;
+  double _batLoadAmps       = 0.2;  // above this current the percentage may only fall
 
   // Odometry
   std::unique_ptr<tf2_ros::TransformBroadcaster> _tf_broadcaster;
