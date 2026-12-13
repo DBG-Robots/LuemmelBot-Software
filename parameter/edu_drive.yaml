@@ -28,41 +28,64 @@
       curveCellVoltage: [1.09, 1.14, 1.18, 1.21, 1.24, 1.26, 1.28, 1.31, 1.34, 1.37, 1.40]  # generic NiMH resting curve
       curvePercent: [0.0, 5.0, 10.0, 20.0, 35.0, 50.0, 62.0, 78.0, 90.0, 96.0, 100.0]
 
-    controllers: 2
+    # LuemmelBot geometry (6 wheels, skid steer, middle wheels not lifted):
+    #   wheel diameter 115 mm (r = 0.0575 m), wheel width 42.5 mm,
+    #   track (left-right) 235 mm, wheelbase front-middle-back 140 mm each.
+    #   (TEMP: kx, kw and rpmMax all x3 for more speed; originals kx=17.391 kw=2.043 rpmMax=140)
+    #   kx = 1/r = 17.391, kw = track/(2r) = 2.0435 (differential model, no sideways motion)
+    #   controller0 = front (DIP 00), controller1 = middle (01), controller2 = rear (10)
+    controllers: 3
     
     controller0:
       canID: 0
       drive0:
         channel: 0
-        gearRatio: 70.0
-        encoderRatio: 64.0
-        rpmMax: 140.0
+        gearRatio: 89.0
+        encoderRatio: 1024.0   # TEMP: 16x (was 64.0)
+        rpmMax: 320.0   # must stay < 327.67 (int16 rpm*100 on CAN)
         invertEnc: 1
-        kinematics: [20.0, 0.0, -6.1]
+        kinematics: [39.751, 0.0, 4.671]
       drive1:
         channel: 1
-        gearRatio: 70.0
-        encoderRatio: 64.0
-        rpmMax: 140.0
+        gearRatio: 89.0
+        encoderRatio: 1024.0   # TEMP: 16x (was 64.0)
+        rpmMax: 320.0   # must stay < 327.67 (int16 rpm*100 on CAN)
         invertEnc: 1
-        kinematics: [-20.0, 0.0, -6.1]
+        kinematics: [-39.751, 0.0, 4.671]
   
     controller1:
       canID: 1
       drive0:
         channel: 0
-        gearRatio: 70.0
-        encoderRatio: 64.0
-        rpmMax: 140.0
+        gearRatio: 89.0
+        encoderRatio: 1024.0   # TEMP: 16x (was 64.0)
+        rpmMax: 320.0   # must stay < 327.67 (int16 rpm*100 on CAN)
         invertEnc: 1
-        kinematics: [20.0, 0.0, -6.1]
+        kinematics: [39.751, 0.0, 4.671]
       drive1:
         channel: 1
-        gearRatio: 70.0
-        encoderRatio: 64.0
-        rpmMax: 140.0
+        gearRatio: 89.0
+        encoderRatio: 1024.0   # TEMP: 16x (was 64.0)
+        rpmMax: 320.0   # must stay < 327.67 (int16 rpm*100 on CAN)
         invertEnc: 1
-        kinematics: [-20.0, 0.0, -6.1]
+        kinematics: [-39.751, 0.0, 4.671]
+
+    controller2:            # rear (DIP 10)
+      canID: 2
+      drive0:
+        channel: 0
+        gearRatio: 89.0
+        encoderRatio: 1024.0   # TEMP: 16x (was 64.0)
+        rpmMax: 320.0   # must stay < 327.67 (int16 rpm*100 on CAN)
+        invertEnc: 1
+        kinematics: [39.751, 0.0, 4.671]
+      drive1:
+        channel: 1
+        gearRatio: 89.0
+        encoderRatio: 1024.0   # TEMP: 16x (was 64.0)
+        rpmMax: 320.0   # must stay < 327.67 (int16 rpm*100 on CAN)
+        invertEnc: 1
+        kinematics: [-39.751, 0.0, 4.671]
 
     joy:
       buttons:
