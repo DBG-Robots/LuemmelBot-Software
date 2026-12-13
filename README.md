@@ -1,4 +1,13 @@
 # edu_drive_ros2
+
+> **DBG-Robots fork for the LümmelBot** (based on the upstream state of 2026-12-07). Changes compared to upstream:
+> - Configurable controller profiles (`teleop.*` parameters, `TeleopInputHandler`), written by `scripts/setup_controller.py`.
+> - Configurable topic for velocity commands (`cmdVelTopic`).
+> - Battery state estimation from the pack voltage (NiMH), published as `sensor_msgs/BatteryState`.
+> - Parameters for a six-wheel skid steer robot with three motor controllers, and the node runs as `luemmelbot_node` in the `luemmelbot` namespace by default.
+>
+> Some values in `parameter/edu_drive.yaml` are temporary and marked with `TEMP`. Hardware, CAD and documentation: [LuemmelBot](https://github.com/DBG-Robots/LuemmelBot). The license stays that of the original (BSD-3-Clause).
+
 This package comprises a ROS2 interface for EduArt's generic drive concept.
 It covers several kinematic concepts: Differential drive, Mecanum steering and Skid steering.
 All three can be used in dependency of the mounted wheels and the configuration of YAML parameters.
