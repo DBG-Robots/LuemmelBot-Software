@@ -3,6 +3,7 @@
     usingPowerManagementBoard: true
     verbosity: false
     canInterface: CAN2
+    cmdVelTopic: /robot1/cmd_vel   # geometry_msgs/Twist input (absolute name, ignores namespace)
     frequencyScale: 32
     inputWeight: 0.2
     timeout: 300

@@ -150,8 +150,11 @@ void EduDrive::initDrive(
   // Subscribers last after everything else is initialized, to avoid receiving messages before the robot is ready
   _subJoy = this->create_subscription<sensor_msgs::msg::Joy>(
     joyTopic, 1, std::bind(&EduDrive::joyCallback, this, std::placeholders::_1));
+  // Topic for velocity commands (geometry_msgs/Twist). A leading "/" makes it absolute, i.e. independent of the namespace.
+  const std::string cmdVelTopic = this->declare_parameter("cmdVelTopic", std::string("vel/teleop"));
   _subVel = this->create_subscription<geometry_msgs::msg::Twist>(
-    "vel/teleop", 10, std::bind(&EduDrive::velocityCallback, this, std::placeholders::_1));
+    cmdVelTopic, 10, std::bind(&EduDrive::velocityCallback, this, std::placeholders::_1));
+  RCLCPP_INFO_STREAM(this->get_logger(), "Listening for velocity commands on: " << cmdVelTopic);
   _srvEnable = this->create_service<std_srvs::srv::SetBool>(
     "enable",
     std::bind(&EduDrive::enableCallback, this, std::placeholders::_1, std::placeholders::_2, std::placeholders::_3));
