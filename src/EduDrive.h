@@ -18,6 +18,7 @@
 
 #include "CommandMultiplexer.h"
 #include "JoystickInputHandler.h"
+#include "TeleopInputHandler.h"
 #include "MotorController.h"
 #include "Odometry.h"
 #include "PowerManagementBoard.h"
@@ -144,6 +145,7 @@ private:
   // Input logic
   CommandMultiplexer _commandMultiplexer;
   std::unique_ptr<JoystickInputHandler> _joystickInput;
+  std::unique_ptr<TeleopInputHandler> _teleopInput; // configurable controller profile (teleop.* params), preferred when enabled
 
   rclcpp::Time _lastCmd;           // Time elapsed since last call
   std::shared_ptr<SocketCAN> _can; // Pointer to CAN instance

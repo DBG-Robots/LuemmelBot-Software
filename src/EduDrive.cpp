@@ -92,6 +92,44 @@ void EduDrive::initDrive(
   _odometry        = std::make_unique<Odometry>(edu::OdometryMode::Absolute, Kinv);
   _joystickInput   = std::make_unique<JoystickInputHandler>(joyMap, _vMax, _omegaMax);
 
+  // Configurable controller profile (written by scripts/setup_controller.py), replaces the fixed joy mapping above
+  std::string joyTopic = "joy";
+  if (this->declare_parameter("teleop.enabled", false))
+  {
+    auto dbl = [&](const std::string& n, double d) { return this->declare_parameter(n, d); };
+    auto num = [&](const std::string& n, int d) { return static_cast<int>(this->declare_parameter(n, d)); };
+    auto str = [&](const std::string& n, const std::string& d) { return this->declare_parameter(n, d); };
+    auto binding = [&](const std::string& p)
+    {
+      TeleopInputHandler::Binding b;
+      b.type   = str(p + ".type", "none");
+      b.index  = num(p + ".index", -1);
+      b.rest   = dbl(p + ".rest", 0.0);
+      b.active = dbl(p + ".active", 1.0);
+      return b;
+    };
+    TeleopInputHandler::Profile pr;
+    joyTopic                 = str("teleop.joyTopic", "/joy");
+    pr.deadzone              = dbl("teleop.deadzone", 0.05);
+    pr.scaleLinear           = dbl("teleop.scaleLinear", 1.0);
+    pr.scaleAngular          = dbl("teleop.scaleAngular", 1.0);
+    pr.reverseInvertsSteer   = this->declare_parameter("teleop.reverseInvertsSteer", false);
+    pr.driveAxis             = num("teleop.drive.axis", -1);
+    pr.driveSign             = dbl("teleop.drive.sign", 1.0);
+    pr.steerAxis             = num("teleop.steer.axis", -1);
+    pr.steerSign             = dbl("teleop.steer.sign", 1.0);
+    pr.enable                = binding("teleop.enable");
+    pr.enableMode            = str("teleop.enable.mode", "toggle");
+    pr.modeType              = str("teleop.mode.type", "none");
+    pr.modeToggle            = binding("teleop.mode.toggle");
+    pr.switchAxis            = num("teleop.mode.switch.axis", -1);
+    pr.swForward             = dbl("teleop.mode.switch.forward", -1.0);
+    pr.swNeutral             = dbl("teleop.mode.switch.neutral", 0.0);
+    pr.swReverse             = dbl("teleop.mode.switch.reverse", 1.0);
+    pr.swHasNeutral          = this->declare_parameter("teleop.mode.switch.hasNeutral", false);
+    _teleopInput             = std::make_unique<TeleopInputHandler>(pr, _vMax, _omegaMax);
+  }
+
   // Publisher of motor shields
   _pubEnabled = this->create_publisher<std_msgs::msg::ByteMultiArray>("enabled", 1);
   _pubRPM     = this->create_publisher<std_msgs::msg::Float32MultiArray>("rpm", 1);
@@ -111,7 +149,7 @@ void EduDrive::initDrive(
 
   // Subscribers last after everything else is initialized, to avoid receiving messages before the robot is ready
   _subJoy = this->create_subscription<sensor_msgs::msg::Joy>(
-    "joy", 1, std::bind(&EduDrive::joyCallback, this, std::placeholders::_1));
+    joyTopic, 1, std::bind(&EduDrive::joyCallback, this, std::placeholders::_1));
   _subVel = this->create_subscription<geometry_msgs::msg::Twist>(
     "vel/teleop", 10, std::bind(&EduDrive::velocityCallback, this, std::placeholders::_1));
   _srvEnable = this->create_service<std_srvs::srv::SetBool>(
@@ -183,11 +221,11 @@ void EduDrive::disable()
 
 void EduDrive::joyCallback(const sensor_msgs::msg::Joy::SharedPtr joy)
 {
-  if (!_joystickInput)
+  if (!_joystickInput && !_teleopInput)
     return;
 
   const auto now   = this->get_clock()->now();
-  const auto input = _joystickInput->process(joy, _servoPos);
+  const auto input = _teleopInput ? _teleopInput->process(joy, _enabled) : _joystickInput->process(joy, _servoPos);
 
   if (input.servoChanged)
   {

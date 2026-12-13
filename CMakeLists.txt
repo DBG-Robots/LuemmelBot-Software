@@ -20,6 +20,7 @@ add_executable(${PROJECT_NAME}_node
   src/EduDrive.cpp
   src/CommandMultiplexer.cpp
   src/JoystickInputHandler.cpp
+  src/TeleopInputHandler.cpp
   src/MotorController.cpp
   src/RPiAdapterBoard.cpp
   src/RPiExtensionBoard.cpp
