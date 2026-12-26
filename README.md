@@ -1,3 +1,5 @@
+**English** | [Deutsch](README.de.md)
+
 # edu_drive_ros2 (DBG-Robots fork for the LümmelBot)
 
 **For everything about the software itself (installation, setup of the Raspberry Pi, parameters, kinematics, troubleshooting) see the original repository: [EduArt-Robotik/edu_drive_ros2](https://github.com/EduArt-Robotik/edu_drive_ros2).** This fork follows it and only adds the changes listed below.
