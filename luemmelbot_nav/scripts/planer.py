@@ -19,7 +19,7 @@ PLANS = Path.home() / '.cache/luemmelbot_nav'
 HULL = ((.193, .1405), (.206, .054))      # Räder und Bug, halbe Länge und Breite
 V, W = .18, .9                            # m/s, rad/s
 GRIP, SLIP = .72, .1                      # wirklich gedreht wird etwa GRIP * Befehl - SLIP, am echten Roboter neu messen
-WHEELS = [(u, v) for u in (.0685, -.0685) for v in (.12, -.12)]
+WHEELS = [(u, v) for u in (.137, 0, -.137) for v in (.118, -.118)]     # drei Achsen
 TOUCH = .095                              # Abstand Radachse zu K-Rail-Mitte, ab dem das Rad aufläuft
 KANTE = .055                              # ab hier bis TOUCH stößt das Rad an
 SKEW = .17                                # so schräg darf ein K-Rail angefahren werden, sin(10°)
@@ -81,7 +81,7 @@ class Policy:
              72 if full else int(round(-2 * self.lo[2] / self.d[2])) + 1]
         self.n, self.full, self.fine = n, full, small
         nx, ny, nt = n
-        name = hashlib.md5(lane.edges.round(3).tobytes() + repr((goal, HULL, self.steps, n, len(tubes), [(list(r['pos']), r['size'][0]) for r in rails], SKEW, KANTE, 6)).encode()).hexdigest()[:12]
+        name = hashlib.md5(lane.edges.round(3).tobytes() + repr((goal, HULL, self.steps, n, len(tubes), [(list(r['pos']), r['size'][0]) for r in rails], SKEW, KANTE, WHEELS, 6)).encode()).hexdigest()[:12]
         PLANS.mkdir(parents=True, exist_ok=True)
         store = PLANS / f'plan_{name}.npz'
         if not store.exists():
@@ -227,7 +227,7 @@ class Estimate:
 
 def steer(w):
     """Drehbefehl, mit dem der Roboter wirklich w dreht: beim Skid-Steering rutschen die Räder (in der Sim gemessen)."""
-    return math.copysign(min((abs(w) + SLIP) / GRIP, 2.5), w) if w else 0.0
+    return math.copysign(min((abs(w) + SLIP * min(1, abs(w) / .2)) / GRIP, 2.5), w)     # kleine Korrekturen bleiben klein
 
 
 class Driver:
