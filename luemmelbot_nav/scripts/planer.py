@@ -1,4 +1,8 @@
-"""Planer und Fahrlogik: für jede Lage auf der Bahn ist der beste nächste Zug vorberechnet."""
+#!/usr/bin/env python3
+"""Planer und Fahrlogik: für jede Lage auf der Bahn ist der beste nächste Zug vorberechnet.
+
+planer.py <Bahn> <Einstellung> <Seed> <0|1 Ziel>     rechnet den Weg und legt ihn ab
+"""
 import hashlib, math, random, sys
 from pathlib import Path
 
@@ -14,6 +18,7 @@ import rmrc_courses as rmrc
 PLANS = Path.home() / '.cache/luemmelbot_nav'
 HULL = ((.193, .1405), (.206, .054))      # Räder und Bug, halbe Länge und Breite
 V, W = .18, .9                            # m/s, rad/s
+GRIP, SLIP = .72, .1                      # wirklich gedreht wird etwa GRIP * Befehl - SLIP, am echten Roboter neu messen
 WHEELS = [(u, v) for u in (.0685, -.0685) for v in (.12, -.12)]
 TOUCH = .095                              # Abstand Radachse zu K-Rail-Mitte, ab dem das Rad aufläuft
 KANTE = .055                              # ab hier bis TOUCH stößt das Rad an
@@ -220,6 +225,11 @@ class Estimate:
 
 
 
+def steer(w):
+    """Drehbefehl, mit dem der Roboter wirklich w dreht: beim Skid-Steering rutschen die Räder (in der Sim gemessen)."""
+    return math.copysign(min((abs(w) + SLIP) / GRIP, 2.5), w) if w else 0.0
+
+
 class Driver:
     """Fährt mit einer Policy ans Ziel und rüttelt sich frei, wenn es hängt. step() kommt mit 50 Hz."""
     def __init__(self, policy, noise):
@@ -228,7 +238,12 @@ class Driver:
         self.retries, self.shake, self.rest = 0, None, math.inf
 
     def step(self, t, pose):
-        """pose wie in Gazebo: x, y, z, Gierwinkel. Rückgabe: v, w."""
+        """pose wie in Gazebo: x, y, z, Gierwinkel. Rückgabe: v, w als Fahrbefehl."""
+        v, w = self.move(t, pose)
+        return v, steer(w)
+
+    def move(self, t, pose):
+        """Gewünschte Bewegung: v, w."""
         est = self.noise.update(pose) if self.noise else (pose[0], pose[1], pose[3])
         if self.since is None:
             self.since = t
@@ -303,3 +318,7 @@ def plan(course, lane, goal):
     rails = [i for i in course.items if i.get('rail')]
     return Policy(lane, ends(course, lane)[goal], tubes, rails, course.name == 'labyrinth')
 
+
+if __name__ == '__main__':
+    name, setting, seed, goal = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+    plan(*build(name, setting, seed), goal)
