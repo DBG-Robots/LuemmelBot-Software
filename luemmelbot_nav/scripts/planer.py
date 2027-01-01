@@ -80,8 +80,10 @@ class Policy:
         n = [int((hi[0] - lo[0] - 2 * m) / self.d[0]) + 1, int((hi[1] - lo[1] - 2 * m) / self.d[1]) + 1,
              72 if full else int(round(-2 * self.lo[2] / self.d[2])) + 1]
         self.n, self.full, self.fine = n, full, small
+        # im Labyrinth liegen die K-Rails kreuz und quer: senkrecht geht dort nirgends, also zügig drüber
+        self.v, self.hit, self.spin = (.26, 6, 1.5) if full else (V, 60, 4)
         nx, ny, nt = n
-        name = hashlib.md5(lane.edges.round(3).tobytes() + repr((goal, HULL, self.steps, n, len(tubes), [(list(r['pos']), r['size'][0]) for r in rails], SKEW, KANTE, WHEELS, 6)).encode()).hexdigest()[:12]
+        name = hashlib.md5(lane.edges.round(3).tobytes() + repr((goal, HULL, self.steps, n, len(tubes), [(list(r['pos']), r['size'][0]) for r in rails], SKEW, KANTE, WHEELS, 7)).encode()).hexdigest()[:12]
         PLANS.mkdir(parents=True, exist_ok=True)
         store = PLANS / f'plan_{name}.npz'
         if not store.exists():
@@ -99,7 +101,11 @@ class Policy:
         for k, a in enumerate(T):
             c, s = math.cos(a), math.sin(a)
             for i, x in enumerate(X):
-                px, py = lane.edges[:, 0] - x, lane.edges[:, 1][None] - Y[:, None]
+                close = lane.edges[np.abs(lane.edges[:, 0] - x) < .35]     # weiter weg stößt nichts an
+                if not len(close):
+                    room[i, :, k] = .1
+                    continue
+                px, py = close[:, 0] - x, close[:, 1][None] - Y[:, None]
                 u, v = np.abs(c * px + s * py), np.abs(c * py - s * px)
                 room[i, :, k] = np.minimum(*(np.maximum(u - hx, v - hy).min(1) for hx, hy in HULL))
                 for pts, axis in tube_pts:
@@ -142,7 +148,7 @@ class Policy:
             good &= ok[i2, j2, K] & ok[(I + i2) // 2, (J + j2) // 2, K]
             good &= (i2 != I) | (j2 != J)
             rows.append(idx[good]); cols.append(idx[i2, j2, K][good])
-            costs.append((step * tight * (1 + 5 * slant) * (1 + 60 * np.maximum(hit[sign] - SKEW, 0) + 2 * np.maximum(skew - SKEW, 0)) * (1 if sign == 1 else 1.02))[good])
+            costs.append((step * tight * (1 + 5 * slant) * (1 + self.hit * np.maximum(hit[sign] - SKEW, 0) + self.hit / 30 * np.maximum(skew - SKEW, 0)) * (1 if sign == 1 else 1.02))[good])
         for sign in (1, -1):
             k2 = K + sign
             good = ok.copy()
@@ -153,7 +159,7 @@ class Policy:
                 k2 = np.clip(k2, 0, nt - 1)
             good &= ok[I, J, k2]
             rows.append(idx[good]); cols.append(idx[I, J, k2][good])
-            costs.append((.3 * self.d[2] * tight * np.where(pipe, 12, np.where(rail, 4, 1)))[good])
+            costs.append((.3 * self.d[2] * tight * np.where(pipe, 12, np.where(rail, self.spin, 1)))[good])
         graph = coo_matrix((np.concatenate(costs), (np.concatenate(cols), np.concatenate(rows))), shape=(idx.size,) * 2).tocsr()     # umgedreht
         turn = np.zeros(nt) if goal[2] is None else np.abs((T - goal[2] + math.pi) % (2 * math.pi) - math.pi)
         aims = idx[(np.hypot(X[:, None, None] - goal[0], Y[None, :, None] - goal[1]) < .018) & (turn[None, None] < .1) & ok]
@@ -182,7 +188,7 @@ class Policy:
             if b < 0:
                 break
             ka, kb = a % self.n[2], b % self.n[2]
-            if self.rail.flat[b] and (way if ka != kb else turn):     # am K-Rail erst drehen, dann gerade fahren
+            if not self.full and self.rail.flat[b] and (way if ka != kb else turn):     # am K-Rail erst drehen, dann gerade fahren
                 break
             if ka != kb:
                 d = (kb - ka + self.n[2] // 2) % self.n[2] - self.n[2] // 2 if self.full else kb - ka
@@ -202,7 +208,7 @@ class Policy:
         # Abweichung zur Rasterlage nachführen
         i = np.unravel_index(self.node(pose), self.n)
         turn += .6 * norm(self.lo[2] + self.d[2] * i[2] - pose[2])
-        seconds = max(way / V, abs(turn) / W, .05)
+        seconds = max(way / self.v, abs(turn) / W, .05)
         v, w = sign * way / seconds, turn / seconds
         if not way:
             w = math.copysign(max(.5, abs(w)), w)
@@ -292,7 +298,7 @@ def ends(course, lane):
     """Erste und letzte Lage einer Runde, Fahrzeug längs zur Bahn."""
     if course.name == 'labyrinth':
         C = rmrc.DIM['maze_cell']
-        return (.5 * C - .02, .45 * C, math.pi / 2), (.45 * C, 2.5 * C, None)
+        return (course.spawn['x'], course.spawn['y'], 0.0), (6 * C - .25, .5 * C - .02, 0.0)
     if course.name == 'incline_center':          # gekippt, in der Draufsicht kürzer
         x, y = course.route[-1]
         return (course.spawn['x'], course.spawn['y'], 0.0), (x, y, 0.0)
