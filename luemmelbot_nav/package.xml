@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>luemmelbot_nav</name>
+  <version>0.1.0</version>
+  <description>SLAM und Autopilot des LümmelBot, für Simulation und Roboter</description>
+  <maintainer email="robotik@dbg-robotik.invalid">DBG Robotik</maintainer>
+  <license>BSD-3-Clause</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>rtabmap_odom</exec_depend>
+  <exec_depend>rtabmap_slam</exec_depend>
+  <exec_depend>luemmelbot_sim</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-scipy</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>
