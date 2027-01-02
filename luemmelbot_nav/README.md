@@ -29,7 +29,7 @@ Einmal mit SLAM durch die ganze Bahn fahren, dann die Bahndatei schreiben:
 ros2 run luemmelbot_nav bahn_erkennen.py labyrinth -o labyrinth.yaml
 ```
 
-Sie enthält die Startlage und beim Labyrinth die Stellung der Trennwände. Zum Wettbewerbslauf den Roboter wieder dort hinstellen, wo das Abfahren begonnen hat, und die Datei mitgeben:
+Sie enthält die Startlage, beim Labyrinth die Stellung der Trennwände und den `bereich` der Bahn (x0, y0, x1, y1 in Metern). LiDAR-Punkte außerhalb davon werden verworfen, Zuschauer neben der Bahn kommen also nicht ins SLAM. Der Bereich lässt sich in der Datei von Hand ändern. Zum Wettbewerbslauf den Roboter wieder dort hinstellen, wo das Abfahren begonnen hat, und die Datei mitgeben:
 
 ```bash
 ros2 launch luemmelbot_nav nav.launch.py bahn_datei:=labyrinth.yaml

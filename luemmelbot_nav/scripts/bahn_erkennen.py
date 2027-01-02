@@ -103,13 +103,15 @@ def main():
     results = []
     for seed, rows in candidates(a.bahn):
         _, lane = planer.build(a.bahn, '', seed)
-        results.append((place(points, lane.edges), seed, rows))
+        results.append((place(points, lane.edges), seed, rows, lane.edges))
     results.sort(key=lambda r: -r[0][0])
-    (score, (x, y, yaw), on_wall, seen), seed, rows = results[0]
+    (score, (x, y, yaw), on_wall, seen), seed, rows, walls = results[0]
     text = f'bahn: {a.bahn}\n'
     if rows is not None:
         text += f'anordnung: {seed}\ntrennwaende: [{", ".join("oben" if r else "unten" for r in rows)}]\n'
     text += f'start: {{x: {x:.3f}, y: {y:.3f}, richtung: {math.degrees(planer.norm(yaw)):.1f}}}\n'
+    # alles außerhalb ignoriert das SLAM, Zuschauer etwa
+    text += 'bereich: [%.2f, %.2f, %.2f, %.2f]\n' % (*(walls.min(0) - .2), *(walls.max(0) + .2))
     print(text, end='')
     print(f'# {100 * on_wall:.0f} % der Kartenpunkte liegen auf Wänden' +
           (f', zweitbeste Stellung {100 * results[1][0][0] / score:.0f} % so gut' if len(results) > 1 else ''))

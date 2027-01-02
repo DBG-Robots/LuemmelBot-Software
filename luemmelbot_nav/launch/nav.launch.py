@@ -65,6 +65,9 @@ def setup(context):
     # in the 30 cm lanes only the lane itself counts: scenery seen over the 20 cm walls must not steer the scan matcher
     lane = course not in ('labyrinth', 'terrain', 'flat')
     wall_scan = dict(mount=mount, lateral_gate=0.30 if lane else 0.0, range_max=3.0 if lane else 12.0)
+    if bahn:
+        wall_scan.update(area=[float(v) for v in bahn['bereich']], start=[float(bahn['start']['x']), float(bahn['start']['y']),
+                                                                          math.radians(bahn['start']['richtung'])])
     icp_topics = [('odom', '/icp_odom'), ('odom_info', '/icp_odom_info')]
     sensors = [('lidar/points', get('cloud_topic')), ('scan_cloud', get('cloud_topic')), ('imu', get('imu_topic'))]
     actions = [

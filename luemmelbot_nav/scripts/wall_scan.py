@@ -16,7 +16,8 @@ height band around the sensor plane (the lane walls) and bins them by azimuth in
 /lidar/points (PointCloud2) + /imu  ->  /wall_scan (LaserScan in base_link), /bahn_cloud (the cloud for the map)
 
 The cloud for the map is cut to what can belong to a course: nothing above the walls (ceiling, people filming from above) and
-nothing far away.
+nothing far away. With a course area (`area` in course coordinates, `start` where the robot set off, both from the course
+file) everything outside that rectangle is dropped from the scan and the cloud, such as spectators next to the course.
 """
 import math
 
@@ -28,6 +29,7 @@ from rclpy.qos import qos_profile_sensor_data
 from rcl_interfaces.msg import SetParametersResult
 from sensor_msgs.msg import Imu, LaserScan, PointCloud2
 from sensor_msgs_py import point_cloud2
+from tf2_ros import Buffer, TransformException, TransformListener
 
 
 def roll_pitch(q):
@@ -66,6 +68,11 @@ class WallScan(Node):
         self.t_imu = None
         self.top = self.declare_parameter('map_z_max', 0.55).value     # m above base_link, the walls end at 0.6 above the floor
         self.far = self.declare_parameter('map_range', 4.0).value
+        self.area = self.declare_parameter('area', [0.0] * 4).value             # x0 y0 x1 y1, all 0 = off
+        self.start = self.declare_parameter('start', [0.0] * 3).value           # x y yaw of the robot when SLAM started
+        if any(self.area):
+            self.tf = Buffer()
+            TransformListener(self.tf, self)
         self.pub = self.create_publisher(LaserScan, 'wall_scan', 10)
         self.cloud_pub = self.create_publisher(PointCloud2, 'bahn_cloud', qos_profile_sensor_data)
         self.create_subscription(Imu, 'imu', self.on_imu, qos_profile_sensor_data)
@@ -89,13 +96,28 @@ class WallScan(Node):
             self.base += a * (rp - self.base)
         self.rp, self.t_imu = rp, t
 
+    def inside(self, pts):
+        """Which points (axes of base_link, from the LiDAR) lie inside the course area."""
+        if not any(self.area):
+            return np.ones(len(pts), bool)
+        try:
+            m = self.tf.lookup_transform('map', 'base_link', rclpy.time.Time()).transform
+            x, y, q = m.translation.x, m.translation.y, m.rotation
+            yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+        except TransformException:      # SLAM not up yet, the robot still stands at the start
+            x, y, yaw = 0.0, 0.0, 0.0
+        sx, sy, syaw = self.start
+        c, s = math.cos(syaw), math.sin(syaw)
+        xy = (pts[:, :2] + self.offset[:2]) @ rotation(0, 0, yaw + syaw)[:2, :2].T + [sx + c * x - s * y, sy + s * x + c * y]
+        return ((xy >= self.area[:2]) & (xy <= self.area[2:])).all(axis=1)
+
     def on_cloud(self, msg):
         raw = point_cloud2.read_points_numpy(msg, field_names=('x', 'y', 'z'), skip_nans=True)
         raw = raw[np.isfinite(raw).all(axis=1)]
         pts = raw.astype(np.float64) @ self.turn.T
         high = pts[:, 2] + self.offset[2]
         near = np.hypot(pts[:, 0] + self.offset[0], pts[:, 1] + self.offset[1]) <= self.far
-        self.cloud_pub.publish(point_cloud2.create_cloud_xyz32(msg.header, raw[(high <= self.top) & near]))
+        self.cloud_pub.publish(point_cloud2.create_cloud_xyz32(msg.header, raw[(high <= self.top) & near & self.inside(pts)]))
         if self.tilt_compensation and self.rp is not None:
             droll, dpitch = self.rp - self.base
             if max(abs(droll), abs(dpitch)) > self.tilt_guard:
@@ -103,7 +125,8 @@ class WallScan(Node):
                                        f'slope: scan withheld', throttle_duration_sec=2.0)
                 return
             pts = pts @ rotation(droll, dpitch, 0.0).T
-        pts = pts[(pts[:, 2] >= self.z_min) & (pts[:, 2] <= self.z_max)] + self.offset * [1, 1, 0]
+        pts = pts[(pts[:, 2] >= self.z_min) & (pts[:, 2] <= self.z_max)]
+        pts = pts[self.inside(pts)] + self.offset * [1, 1, 0]
         r = np.hypot(pts[:, 0], pts[:, 1])
         keep = (r >= self.range_min) & (r <= self.range_max)
         if self.lateral_gate > 0.0:
