@@ -55,6 +55,8 @@ def setup(context):
         # 2 cm wie das Rauschen des LiDAR; unter 30 cm sieht er nur sich selbst, einzelne Ausreißer fliegen raus
         'Grid/CellSize': '0.02', 'Grid/RangeMin': '0.3', 'Grid/NoiseFilteringRadius': '0.06', 'Grid/NoiseFilteringMinNeighbors': '3',
     }
+    if course in ('labyrinth', 'k_rails', 'flat'):      # ebener Boden: alles unter den K-Rails ist Boden, sonst füllt er die Karte
+        mapping.update({'Grid/NormalsSegmentation': 'false', 'Grid/MaxGroundHeight': '0.0', 'Grid/MaxObstacleHeight': '0.6'})
     # in the 30 cm lanes only the lane itself counts: scenery seen over the 20 cm walls must not steer the scan matcher
     lane = course not in ('labyrinth', 'terrain', 'flat')
     wall_scan = dict(mount=mount, lateral_gate=0.30 if lane else 0.0, range_max=3.0 if lane else 12.0)
