@@ -83,7 +83,7 @@ class Policy:
         # im Labyrinth liegen die K-Rails kreuz und quer: senkrecht geht dort nirgends, also zügig drüber
         self.v, self.hit, self.spin = (.26, 6, 1.5) if full else (V, 60, 4)
         nx, ny, nt = n
-        name = hashlib.md5(lane.edges.round(3).tobytes() + repr((goal, HULL, self.steps, n, len(tubes), [(list(r['pos']), r['size'][0]) for r in rails], SKEW, KANTE, WHEELS, 8)).encode()).hexdigest()[:12]
+        name = hashlib.md5(lane.edges.round(3).tobytes() + repr((goal, HULL, self.steps, n, len(tubes), [(list(r['pos']), r['size'][0]) for r in rails], SKEW, KANTE, WHEELS, 9)).encode()).hexdigest()[:12]
         PLANS.mkdir(parents=True, exist_ok=True)
         store = PLANS / f'plan_{name}.npz'
         if not store.exists():
@@ -136,7 +136,8 @@ class Policy:
                         rising = on & (dist > KANTE) & (sign * side < 0)
                         hit[sign][:, :, k] = np.maximum(hit[sign][:, :, k], np.where(rising, off, 0))
         ok = room >= 0
-        tight = np.where(room > .012, 1, np.where(room > .004, 1.3, 1.6))
+        # im Labyrinth ist Platz genug, um der Unsicherheit der SLAM-Lage aus dem Weg zu gehen
+        tight = np.where(room > .05, 1, np.where(room > .025, 1.6, 3)) if self.full else np.where(room > .012, 1, np.where(room > .004, 1.3, 1.6))
         idx = np.arange(nx * ny * nt).reshape(nx, ny, nt)
         I, J, K = np.meshgrid(np.arange(nx), np.arange(ny), np.arange(nt), indexing='ij')
         rows, cols, costs = [], [], []
