@@ -64,7 +64,7 @@ def setup(context):
         mapping.update({'Grid/NormalsSegmentation': 'false', 'Grid/MaxGroundHeight': '0.0', 'Grid/MaxObstacleHeight': '0.6'})
     # in the 30 cm lanes only the lane itself counts: scenery seen over the 20 cm walls must not steer the scan matcher
     lane = course not in ('labyrinth', 'terrain', 'flat')
-    wall_scan = dict(mount=mount, lateral_gate=0.30 if lane else 0.0, range_max=3.0 if lane else 12.0)
+    wall_scan = dict(mount=mount, lateral_gate=0.30 if lane else 0.0, range_max=3.0 if lane else 12.0, tilt_guard_deg=10.0 if lane else 20.0)      # über K-Rails kippt er im Labyrinth ständig, ohne Scan läuft die Lage mit den Rädern weg
     if bahn:
         wall_scan.update(area=[float(v) for v in bahn['bereich']], start=[float(bahn['start']['x']), float(bahn['start']['y']),
                                                                           math.radians(bahn['start']['richtung'])])
@@ -78,6 +78,9 @@ def setup(context):
         Node(package='rtabmap_slam', executable='rtabmap', output='screen', arguments=['-d'], parameters=[sim, mapping],
              remappings=[('scan_cloud', '/bahn_cloud'), ('imu', get('imu_topic'))] + icp_topics),
     ]
+    if get('odom_topic'):       # Weg von den Rädern, Drehung vom Gyro; dann darf sonst niemand wheel_frame -> base_link senden
+        actions.append(Node(package='luemmelbot_nav', executable='gyro_odom', parameters=[sim, dict(odom_frame=get('wheel_frame'))],
+                            remappings=[('odom', get('odom_topic')), ('imu', get('imu_topic'))]))
     if get('lidar_frame'):      # am Roboter kennt sonst niemand die Lage des LiDAR
         flags = ('--x', '--y', '--z', '--roll', '--pitch', '--yaw')
         actions.append(Node(package='tf2_ros', executable='static_transform_publisher',
@@ -95,5 +98,5 @@ def setup(context):
 
 def generate_launch_description():
     defaults = dict(course='k_rails', setting='', seed='1', robot='wettbewerb', use_sim_time='false', cloud_topic='/lidar/points',
-                    imu_topic='/imu', wheel_frame='wheel_odom', cmd_topic='/cmd_vel', lidar_frame='', autopilot='true', rviz='false', bahn_datei='')
+                    imu_topic='/imu', wheel_frame='wheel_odom', cmd_topic='/cmd_vel', lidar_frame='', autopilot='true', rviz='false', bahn_datei='', odom_topic='')
     return LaunchDescription([DeclareLaunchArgument(n, default_value=v) for n, v in defaults.items()] + [OpaqueFunction(function=setup)])

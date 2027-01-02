@@ -49,6 +49,8 @@ Roboter, Antrieb freigegeben und Livox-Treiber mit PointCloud2:
 ros2 launch luemmelbot_nav nav.launch.py course:=k_rails cloud_topic:=/livox/lidar imu_topic:=/luemmelbot/imu wheel_frame:=odom cmd_topic:=/luemmelbot/cmd_vel lidar_frame:=livox_frame
 ```
 
+Mit `odom_topic:=/odom` kommt die Bewegungsschätzung aus dem Weg der Räder und der Drehung des Gyros. Dann darf der Treiber selbst kein TF `odom -> base_link` senden. In der Simulation ist das so eingestellt.
+
 Der Roboter steht dabei in der Startlage der Bahn. Losfahren und anhalten:
 
 ```bash

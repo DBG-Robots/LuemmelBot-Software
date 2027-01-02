@@ -263,7 +263,7 @@ def steer(w):
     return math.copysign(min((abs(w) + SLIP * min(1, abs(w) / .2)) / GRIP, 2.5), w)     # kleine Korrekturen bleiben klein
 
 
-GIVE_UP = 8
+GIVE_UP = 30      # s ohne 10 cm Fortschritt
 
 
 class Driver:
@@ -273,7 +273,7 @@ class Driver:
         self.held, self.until, self.best, self.since = 0, 0.0, math.inf, None
         self.retries, self.shake, self.rest = 0, None, math.inf
         self.route, self.at, self.sign, self.deadline = None, 0, 0, 0.0
-        self.stuck, self.failed = 0, False      # so oft hintereinander ohne Fortschritt, dann gibt er auf
+        self.failed, self.mark = False, (math.inf, 0.0)     # Restweg und Zeit des letzten nennenswerten Fortschritts
 
     def step(self, t, pose):
         """pose wie in Gazebo: x, y, z, Gierwinkel. Rückgabe: v, w als Fahrbefehl."""
@@ -294,15 +294,17 @@ class Driver:
             self.shake, self.route = None, None
             self.best, self.since = self.policy.command(est)[2], t
         v, w = self.follow(t, est)
+        if self.rest < self.mark[0] - .1:
+            self.mark = self.rest, t
+        elif t - self.mark[1] > GIVE_UP:      # weiter zu rütteln bringt nichts und verdirbt die Karte
+            self.failed = True
+            return 0.0, 0.0
         if self.rest < .02:
             return 0.0, 0.0
         if self.rest < self.best - .008:
-            self.best, self.since, self.stuck = self.rest, t, 0
+            self.best, self.since = self.rest, t
         elif t - self.since > 3.0:
-            self.retries, self.stuck = self.retries + 1, self.stuck + 1
-            if self.stuck > GIVE_UP:      # weiter zu rütteln bringt nichts und verdirbt die Karte
-                self.failed = True
-                return 0.0, 0.0
+            self.retries += 1
             if self.policy.rail.flat[self.policy.node(est)]:      # auf dem K-Rail nicht drehen
                 s = 1 if v >= 0 else -1
                 moves = [((-s * V, 0.0), .6), ((1.8 * s * V, 0.0), .7)][(self.retries - 1) % 2]
