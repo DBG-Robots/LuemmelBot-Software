@@ -13,7 +13,10 @@ height band around the sensor plane (the lane walls) and bins them by azimuth in
     A steady slope is the baseline and is left alone: the lane is chassis-aligned, and levelling it would turn the
     rising ramp floor into a phantom wall.
   - Guard: past tilt_guard_deg of deviation the scan is withheld, because it no longer describes the lane.
-/lidar/points (PointCloud2) + /imu  ->  /wall_scan (LaserScan in base_link)
+/lidar/points (PointCloud2) + /imu  ->  /wall_scan (LaserScan in base_link), /bahn_cloud (the cloud for the map)
+
+The cloud for the map is cut to what can belong to a course: nothing above the walls (ceiling, people filming from above) and
+nothing far away.
 """
 import math
 
@@ -61,7 +64,10 @@ class WallScan(Node):
         self.rp = None            # latest roll, pitch
         self.base = None          # their slow average
         self.t_imu = None
+        self.top = self.declare_parameter('map_z_max', 0.55).value     # m above base_link, the walls end at 0.6 above the floor
+        self.far = self.declare_parameter('map_range', 4.0).value
         self.pub = self.create_publisher(LaserScan, 'wall_scan', 10)
+        self.cloud_pub = self.create_publisher(PointCloud2, 'bahn_cloud', qos_profile_sensor_data)
         self.create_subscription(Imu, 'imu', self.on_imu, qos_profile_sensor_data)
         self.create_subscription(PointCloud2, 'lidar/points', self.on_cloud, qos_profile_sensor_data)
 
@@ -84,8 +90,12 @@ class WallScan(Node):
         self.rp, self.t_imu = rp, t
 
     def on_cloud(self, msg):
-        pts = point_cloud2.read_points_numpy(msg, field_names=('x', 'y', 'z'), skip_nans=True).astype(np.float64)
-        pts = pts[np.isfinite(pts).all(axis=1)] @ self.turn.T
+        raw = point_cloud2.read_points_numpy(msg, field_names=('x', 'y', 'z'), skip_nans=True)
+        raw = raw[np.isfinite(raw).all(axis=1)]
+        pts = raw.astype(np.float64) @ self.turn.T
+        high = pts[:, 2] + self.offset[2]
+        near = np.hypot(pts[:, 0] + self.offset[0], pts[:, 1] + self.offset[1]) <= self.far
+        self.cloud_pub.publish(point_cloud2.create_cloud_xyz32(msg.header, raw[(high <= self.top) & near]))
         if self.tilt_compensation and self.rp is not None:
             droll, dpitch = self.rp - self.base
             if max(abs(droll), abs(dpitch)) > self.tilt_guard:

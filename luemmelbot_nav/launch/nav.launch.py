@@ -72,7 +72,7 @@ def setup(context):
         Node(package='rtabmap_odom', executable='icp_odometry', output='screen', parameters=[sim, icp],
              remappings=[('scan', '/wall_scan'), ('imu', get('imu_topic'))] + icp_topics),
         Node(package='rtabmap_slam', executable='rtabmap', output='screen', arguments=['-d'], parameters=[sim, mapping],
-             remappings=sensors + icp_topics),
+             remappings=[('scan_cloud', '/bahn_cloud'), ('imu', get('imu_topic'))] + icp_topics),
     ]
     if get('lidar_frame'):      # am Roboter kennt sonst niemand die Lage des LiDAR
         flags = ('--x', '--y', '--z', '--roll', '--pitch', '--yaw')
