@@ -169,6 +169,29 @@ class Policy:
         near = distance_transform_edt(~np.isfinite(dist), sampling=(1, self.d[1] / self.d[0], 1.2), return_distances=False, return_indices=True)
         return dict(dist=dist.astype(np.float32), rail=rail, next=pred.astype(np.int32), near=idx[tuple(near)].astype(np.int32))
 
+    def pose(self, a):
+        i = np.unravel_index(a, self.n)
+        return [self.lo[k] + self.d[k] * i[k] for k in range(3)]
+
+    def segment(self, pose):
+        """Weg ab hier bis zum nächsten Wechsel zwischen vor und zurück, als Lagen (x, y, Richtung), dazu vor oder zurück."""
+        a, sign = self.node(pose), 0
+        out = [self.pose(a)]
+        for _ in range(400):
+            b = self.next[a]
+            if b < 0:
+                break
+            p, q = self.pose(a), self.pose(b)
+            along = (q[0] - p[0]) * math.cos(p[2]) + (q[1] - p[1]) * math.sin(p[2])
+            if along:
+                s = 1 if along > 0 else -1
+                if sign and s != sign:
+                    break
+                sign = s
+            out.append(q)
+            a = b
+        return np.array(out), sign, float(self.dist.flat[self.node(pose)])
+
     def node(self, pose):
         i = [int(round((pose[0] - self.lo[0]) / self.d[0])), int(round((pose[1] - self.lo[1]) / self.d[1])),
              int(round(norm(pose[2]) / self.d[2] - self.lo[2] / self.d[2]))]
@@ -243,6 +266,7 @@ class Driver:
         self.policy, self.noise = policy, Estimate(random.Random(), policy.fine) if noise else None
         self.held, self.until, self.best, self.since = 0, 0.0, math.inf, None
         self.retries, self.shake, self.rest = 0, None, math.inf
+        self.route, self.at, self.sign, self.deadline = None, 0, 0, 0.0
 
     def step(self, t, pose):
         """pose wie in Gazebo: x, y, z, Gierwinkel. Rückgabe: v, w als Fahrbefehl."""
@@ -258,18 +282,14 @@ class Driver:
             move, end = self.shake
             if t < end:
                 return move
-            self.shake = None
+            self.shake, self.route = None, None
             self.best, self.since = self.policy.command(est)[2], t
-        v, w, self.rest = self.policy.command(est)
-        if v and self.held and v * self.held < 0 and t < self.until:     # nicht bei jedem Messwert umkehren
-            v, w = 0.0, w if abs(w) > .3 else 0.0
-        elif v and v * self.held <= 0:
-            self.held, self.until = v, t + .8
+        v, w = self.follow(t, est)
         if self.rest < .02:
             return 0.0, 0.0
         if self.rest < self.best - .008:
             self.best, self.since = self.rest, t
-        elif t - self.since > 1.5:
+        elif t - self.since > 3.0:
             self.retries += 1
             if self.policy.rail.flat[self.policy.node(est)]:      # auf dem K-Rail nicht drehen
                 s = 1 if v >= 0 else -1
@@ -280,6 +300,39 @@ class Driver:
                 moves = [((V, w), .35), ((-V, w), .45), ((0.0, -w), .4), ((0.0, 1.6 * w), .6)][(self.retries - 1) % 4]
             self.shake = moves[0], t + moves[1]
             return moves[0]
+        return v, w
+
+    def follow(self, t, est):
+        """Ein festgelegtes Wegstück ganz nachfahren. Sonst kippt der Plan mit jedem Millimeter zwischen zwei Manövern."""
+        p = self.policy
+        x, y, a = est
+        if self.route is not None:
+            ahead = self.route[self.at:self.at + 20]
+            off = np.hypot(ahead[:, 0] - x, ahead[:, 1] - y) + .15 * np.abs((ahead[:, 2] - a + math.pi) % (2 * math.pi) - math.pi)
+            self.at += int(off.argmin())
+            done = self.at >= len(self.route) - 1
+            if done or off.min() > .08 or t > self.deadline:
+                self.route = None
+        if self.route is None:
+            self.route, self.sign, self.rest = p.segment((x, y, 0, a))
+            self.at, self.deadline = 0, t + 4.0
+        else:
+            self.rest = float(p.dist.flat[p.node((x, y, 0, a))])
+        # nächste Lage, die ein Stück voraus liegt: 6 cm oder 12 Grad
+        ahead = self.route[self.at:]
+        far = (np.hypot(ahead[:, 0] - x, ahead[:, 1] - y) > .06) | (np.abs((ahead[:, 2] - a + math.pi) % (2 * math.pi) - math.pi) > .2)
+        tx, ty, ta = ahead[int(far.argmax()) if far.any() else -1]
+        along = (tx - x) * math.cos(a) + (ty - y) * math.sin(a)
+        across = (ty - y) * math.cos(a) - (tx - x) * math.sin(a)
+        turn = norm(ta - a)
+        drive = self.sign if abs(along) > .012 and abs(turn) < .6 else 0
+        w = 3 * turn + (12 * across * drive if drive else 0)
+        w = max(-W, min(W, w))
+        v = drive * p.v * max(.4, 1 - abs(turn))
+        if not drive:
+            if abs(turn) < .04:     # nichts mehr zu tun an diesem Stück
+                self.route = None
+            w = math.copysign(max(.4, abs(w)), w)
         return v, w
 
     def path(self, pose):
