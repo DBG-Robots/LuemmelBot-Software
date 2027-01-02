@@ -22,8 +22,21 @@ Visualization Manager:
       Topic: {Value: /wall_scan, Reliability Policy: Best Effort}
       Size (m): 0.02
     - Class: rviz_default_plugins/PointCloud2
-      Name: 3D SLAM map
+      Name: Höhenkarte
       Enabled: true
+      Topic: {Value: /hoehenkarte}
+      Size (m): 0.02
+      Style: Flat Squares
+      Color Transformer: AxisColor
+      Axis: Z
+      Autocompute Value Bounds: {Value: false}
+      Min Value: -0.02
+      Max Value: 0.25
+      Invert Rainbow: false
+      Use Fixed Frame: true
+    - Class: rviz_default_plugins/PointCloud2
+      Name: 3D SLAM map
+      Enabled: false
       Topic: {Value: /cloud_map}
       Size (m): 0.02
       Style: Flat Squares

@@ -3,7 +3,8 @@
 
 planer.py <Bahn> <Einstellung> <Seed> <0|1 Ziel>     rechnet den Weg und legt ihn ab
 """
-import hashlib, math, random, sys
+import hashlib, math, os, random, sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -98,14 +99,16 @@ class Policy:
         X, Y, T = (self.lo[i] + self.d[i] * np.arange(self.n[i]) for i in range(3))
         room, pipe, slant = np.empty((nx, ny, nt), np.float32), np.zeros((nx, ny, nt), bool), np.zeros((nx, ny, nt), np.float32)
         tube_pts = [(np.array(t['pos'])[:2] + np.linspace(-.5, .5, 12)[:, None] * t['length'] * np.array(t['R'])[:2, 2], np.array(t['R'])[:2, 2]) for t in tubes]
-        for k, a in enumerate(T):
-            c, s = math.cos(a), math.sin(a)
-            for i, x in enumerate(X):
-                close = lane.edges[np.abs(lane.edges[:, 0] - x) < .35]     # weiter weg stößt nichts an
+        edges, Yf = lane.edges.astype(np.float32), Y.astype(np.float32)
+
+        def clearance(k):       # je Richtung eine Scheibe, numpy rechnet sie auf mehreren Kernen gleichzeitig
+            c, s = math.cos(T[k]), math.sin(T[k])
+            for i, x in enumerate(X.astype(np.float32)):
+                close = edges[np.abs(edges[:, 0] - x) < .35]     # weiter weg stößt nichts an
                 if not len(close):
                     room[i, :, k] = .1
                     continue
-                px, py = close[:, 0] - x, close[:, 1][None] - Y[:, None]
+                px, py = close[:, 0] - x, close[:, 1][None] - Yf[:, None]
                 u, v = np.abs(c * px + s * py), np.abs(c * py - s * px)
                 room[i, :, k] = np.minimum(*(np.maximum(u - hx, v - hy).min(1) for hx, hy in HULL))
                 for pts, axis in tube_pts:
@@ -113,6 +116,9 @@ class Policy:
                     on = ((np.abs(c * px + s * py) < .2) & (np.abs(c * py - s * px) < .14)).any(1)
                     pipe[i, on, k] = True
                     slant[i, on, k] = np.maximum(slant[i, on, k], abs(c * axis[0] + s * axis[1]))
+
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            list(pool.map(clearance, range(nt)))
         # K-Rails senkrecht anfahren: rail = ein Rad liegt an, skew = wie schräg dazu, hit = dasselbe beim Auffahren vorwärts und rückwärts
         rail, skew = np.zeros((nx, ny, nt), bool), np.zeros((nx, ny, nt), np.float32)
         hit = {1: skew.copy(), -1: skew.copy()}
@@ -172,6 +178,24 @@ class Policy:
     def pose(self, a):
         i = np.unravel_index(a, self.n)
         return [self.lo[k] + self.d[k] * i[k] for k in range(3)]
+
+    def corridor(self, x, y, a):
+        """In einer Gasse, die kaum breiter als der Roboter ist: Lage der Mitte quer zu ihm und Drehung bis zu ihrer Richtung.
+        Dort hält man sich besser an die beiden Wände als an den Plan."""
+        axis = round(a / (math.pi / 2)) * (math.pi / 2)
+        if abs(norm(axis - a)) > .35:
+            return None
+        rel = self.walls - (x, y)
+        along = rel @ (math.cos(axis), math.sin(axis))
+        across = rel @ (-math.sin(axis), math.cos(axis))
+        sides = []
+        for part in (along < 0, along > 0):         # Wände neben dem Heck und neben dem Bug
+            near = part & (np.abs(along) < .2) & (np.abs(across) < .25)
+            left, right = across[near & (across > 0)], across[near & (across < 0)]
+            if not len(left) or not len(right) or left.min() - right.max() > .36:
+                return None
+            sides.append((left.min() + right.max()) / 2)
+        return sum(sides) / 2, norm(axis - a)
 
     def segment(self, pose):
         """Weg ab hier bis zum nächsten Wechsel zwischen vor und zurück, als Lagen (x, y, Richtung), dazu vor oder zurück."""
@@ -329,6 +353,167 @@ class Driver:
         w = 3 * turn + (12 * across * drive if drive else 0)
         w = max(-W, min(W, w))
         v = drive * p.v * max(.4, 1 - abs(turn))
+    def segment(self, pose):
+        """Weg ab hier bis zum nächsten Wechsel zwischen vor und zurück, als Lagen (x, y, Richtung), dazu vor oder zurück."""
+        a, sign = self.node(pose), 0
+        out = [self.pose(a)]
+        for _ in range(400):
+            b = self.next[a]
+            if b < 0:
+                break
+            p, q = self.pose(a), self.pose(b)
+            along = (q[0] - p[0]) * math.cos(p[2]) + (q[1] - p[1]) * math.sin(p[2])
+            if along:
+                s = 1 if along > 0 else -1
+                if sign and s != sign:
+                    break
+                sign = s
+            out.append(q)
+            a = b
+        return np.array(out), sign, float(self.dist.flat[self.node(pose)])
+
+    def node(self, pose):
+        i = [int(round((pose[0] - self.lo[0]) / self.d[0])), int(round((pose[1] - self.lo[1]) / self.d[1])),
+             int(round(norm(pose[2]) / self.d[2] - self.lo[2] / self.d[2]))]
+        if self.full:
+            i[2] %= self.n[2]
+        i = [max(0, min(n - 1, v)) for v, n in zip(i, self.n)]
+        return self.near[tuple(i)]
+
+    def command(self, pose):
+        """Zusammengefasste nächste Züge bis zum Richtungswechsel: Fahrt, Drehung, Restweg."""
+        a = self.node(pose)
+        left = float(self.dist.flat[a])
+        way, turn, sign, spin = 0.0, 0.0, 0, 0
+        for _ in range(9 if self.d[2] > .05 else 16):
+            if way > .2 or abs(turn) > .4:
+                break
+            b = self.next[a]
+            if b < 0:
+                break
+            ka, kb = a % self.n[2], b % self.n[2]
+            if not self.full and self.rail.flat[b] and (way if ka != kb else turn):     # am K-Rail erst drehen, dann gerade fahren
+                break
+            if ka != kb:
+                d = (kb - ka + self.n[2] // 2) % self.n[2] - self.n[2] // 2 if self.full else kb - ka
+                if spin and d != spin:
+                    break
+                spin = d
+                turn += d * self.d[2]
+            else:
+                ia, ib = np.unravel_index(a, self.n), np.unravel_index(b, self.n)
+                t = self.lo[2] + self.d[2] * ka
+                s = 1 if (ib[0] - ia[0]) * self.d[0] * math.cos(t) + (ib[1] - ia[1]) * self.d[1] * math.sin(t) > 0 else -1
+                if sign and s != sign:
+                    break
+                sign = s
+                way += math.hypot((ib[0] - ia[0]) * self.d[0], (ib[1] - ia[1]) * self.d[1])
+            a = b
+        # Abweichung zur Rasterlage nachführen
+        i = np.unravel_index(self.node(pose), self.n)
+        turn += .6 * norm(self.lo[2] + self.d[2] * i[2] - pose[2])
+        seconds = max(way / self.v, abs(turn) / W, .05)
+        v, w = sign * way / seconds, turn / seconds
+        if not way:
+            w = math.copysign(max(.5, abs(w)), w)
+        return v, w, left
+
+
+class Estimate:
+    """Geschätzte Lage: 10 Hz, 0,1 s alt, fester Fehler je Lauf und Rauschen. fein: gefiltert, wie es die engen Bahnen brauchen."""
+    def __init__(self, rng, fine=False):
+        b, self.noise = ((.004, .004, .008), (.0015, .0015, .003)) if fine else ((.008, .008, .015), (.006, .006, .012))
+        self.rng, self.bias, self.buffer, self.now, self.n = rng, tuple(rng.gauss(0, s) for s in b), [], None, 0
+
+    def update(self, pose):
+        if self.n % 5 == 0:
+            s = [b + self.rng.gauss(0, d) for b, d in zip(self.bias, self.noise)]
+            self.buffer.append((pose[0] + s[0], pose[1] + s[1], pose[3] + s[2]))
+            self.now = self.buffer[max(0, len(self.buffer) - 2)]
+        self.n += 1
+        return self.now
+
+
+
+def steer(w):
+    """Drehbefehl, mit dem der Roboter wirklich w dreht: beim Skid-Steering rutschen die Räder (in der Sim gemessen)."""
+    return math.copysign(min((abs(w) + SLIP * min(1, abs(w) / .2)) / GRIP, 2.5), w)     # kleine Korrekturen bleiben klein
+
+
+class Driver:
+    """Fährt mit einer Policy ans Ziel und rüttelt sich frei, wenn es hängt. step() kommt mit 50 Hz."""
+    def __init__(self, policy, noise):
+        self.policy, self.noise = policy, Estimate(random.Random(), policy.fine) if noise else None
+        self.held, self.until, self.best, self.since = 0, 0.0, math.inf, None
+        self.retries, self.shake, self.rest = 0, None, math.inf
+        self.route, self.at, self.sign, self.deadline = None, 0, 0, 0.0
+
+    def step(self, t, pose):
+        """pose wie in Gazebo: x, y, z, Gierwinkel. Rückgabe: v, w als Fahrbefehl."""
+        v, w = self.move(t, pose)
+        return v, steer(w)
+
+    def move(self, t, pose):
+        """Gewünschte Bewegung: v, w."""
+        est = self.noise.update(pose) if self.noise else (pose[0], pose[1], pose[3])
+        if self.since is None:
+            self.since = t
+        if self.shake:
+            move, end = self.shake
+            if t < end:
+                return move
+            self.shake, self.route = None, None
+            self.best, self.since = self.policy.command(est)[2], t
+        v, w = self.follow(t, est)
+        if self.rest < .02:
+            return 0.0, 0.0
+        if self.rest < self.best - .008:
+            self.best, self.since = self.rest, t
+        elif t - self.since > 3.0:
+            self.retries += 1
+            if self.policy.rail.flat[self.policy.node(est)]:      # auf dem K-Rail nicht drehen
+                s = 1 if v >= 0 else -1
+                moves = [((-s * V, 0.0), .6), ((1.8 * s * V, 0.0), .7)][(self.retries - 1) % 2]
+            elif abs(v) > .03:
+                moves = [((-v, 0.0), .5), ((-v, .6), .5), ((-v, -.6), .5), ((2 * v, w), .6)][(self.retries - 1) % 4]
+            else:
+                moves = [((V, w), .35), ((-V, w), .45), ((0.0, -w), .4), ((0.0, 1.6 * w), .6)][(self.retries - 1) % 4]
+            self.shake = moves[0], t + moves[1]
+            return moves[0]
+        return v, w
+
+    def follow(self, t, est):
+        """Ein festgelegtes Wegstück ganz nachfahren. Sonst kippt der Plan mit jedem Millimeter zwischen zwei Manövern."""
+        p = self.policy
+        x, y, a = est
+        if self.route is not None:
+            ahead = self.route[self.at:self.at + 20]
+            off = np.hypot(ahead[:, 0] - x, ahead[:, 1] - y) + .15 * np.abs((ahead[:, 2] - a + math.pi) % (2 * math.pi) - math.pi)
+            self.at += int(off.argmin())
+            done = self.at >= len(self.route) - 1
+            if done or off.min() > .08 or t > self.deadline:
+                self.route = None
+        if self.route is None:
+            self.route, self.sign, self.rest = p.segment((x, y, 0, a))
+            self.at, self.deadline = 0, t + 4.0
+        else:
+            self.rest = float(p.dist.flat[p.node((x, y, 0, a))])
+        # nächste Lage, die ein Stück voraus liegt: 6 cm oder 12 Grad
+        ahead = self.route[self.at:]
+        far = (np.hypot(ahead[:, 0] - x, ahead[:, 1] - y) > .06) | (np.abs((ahead[:, 2] - a + math.pi) % (2 * math.pi) - math.pi) > .2)
+        tx, ty, ta = ahead[int(far.argmax()) if far.any() else -1]
+        along = (tx - x) * math.cos(a) + (ty - y) * math.sin(a)
+        across = (ty - y) * math.cos(a) - (tx - x) * math.sin(a)
+        turn = norm(ta - a)
+        drive = self.sign if abs(along) > .012 and abs(turn) < .6 else 0
+        w = 3 * turn + (12 * across * drive if drive else 0)
+        w = max(-W, min(W, w))
+        v = drive * p.v * max(.4, 1 - abs(turn))
+        middle = p.corridor(x, y, a) if drive else None
+        if middle is not None:
+            off, turn = middle
+            if abs(norm(ta - a - turn)) < .35:     # der Plan will hier geradeaus
+                w, v = max(-W, min(W, 3 * turn + 8 * off * drive)), drive * p.v
         if not drive:
             if abs(turn) < .04:     # nichts mehr zu tun an diesem Stück
                 self.route = None
