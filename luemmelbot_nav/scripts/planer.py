@@ -293,7 +293,7 @@ class Driver:
                 return move
             self.shake, self.route = None, None
             self.best, self.since = self.policy.command(est)[2], t
-        v, w = self.crossover(est) if self.policy.across else self.follow(t, est)
+        v, w = self.follow(t, est)
         if self.rest < .02:
             return 0.0, 0.0
         if self.rest < self.best - .008:
@@ -313,21 +313,6 @@ class Driver:
             self.shake = moves[0], t + moves[1]
             return moves[0]
         return v, w
-
-    def crossover(self, est):
-        """Über die gekreuzten Schrägen mit einem festen Manöver: Gasse halten, schräg hinüber, Gasse halten. Der Planer rechnet
-        flach und verkeilt sich dort, dieser Schwung wurde in der Simulation abgefahren."""
-        x, y, a = est
-        if self.policy.across < 0:          # zurück ist derselbe Weg, um 180 Grad gedreht
-            x, y, a = -x, -y, a + math.pi
-        if x < -.35 and y > 0:
-            heading, off = 0.0, y - .15
-        elif y > -.11:
-            heading, off = -math.radians(55), 0.0
-        else:
-            heading, off = 0.0, y + .15
-        self.rest = max(0.0, self.policy.goal[0] * self.policy.across - x)
-        return V, max(-W, min(W, 2.2 * norm(heading - a) - 6 * off))
 
     def follow(self, t, est):
         """Ein festgelegtes Wegstück ganz nachfahren. Sonst kippt der Plan mit jedem Millimeter zwischen zwei Manövern."""
@@ -408,10 +393,7 @@ def build(name, setting, seed):
 def plan(course, lane, goal):
     tubes = [i for i in course.items if i['kind'] == 'tube']
     rails = [i for i in course.items if i.get('rail')]
-    policy = Policy(lane, ends(course, lane)[goal], tubes, rails, course.name == 'labyrinth')
-    policy.goal = ends(course, lane)[goal]
-    policy.across = (1 if goal else -1) if course.name in ('ramps_crossover', 'sand_gravel') else 0
-    return policy
+    return Policy(lane, ends(course, lane)[goal], tubes, rails, course.name == 'labyrinth')
 
 
 if __name__ == '__main__':
