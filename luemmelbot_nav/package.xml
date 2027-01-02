@@ -6,6 +6,9 @@
   <maintainer email="robotik@dbg-robotik.invalid">DBG Robotik</maintainer>
   <license>BSD-3-Clause</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>sensor_msgs</depend>
+  <depend>eigen</depend>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>tf2_ros</exec_depend>
   <exec_depend>rtabmap_odom</exec_depend>

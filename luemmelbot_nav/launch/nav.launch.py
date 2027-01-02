@@ -37,7 +37,7 @@ def setup(context):
     sim = dict(use_sim_time=get('use_sim_time').lower() == 'true')
     mount = release_mount(get('robot'))
     icp = {
-        # 2D ICP on the wall-only scan (wall_scan.py): the 3D cloud is mostly floor, which gives ICP nothing to hold on to.
+        # 2D ICP on the wall-only scan (src/wall_scan.cpp): the 3D cloud is mostly floor, which gives ICP nothing to hold on to.
         # The wheel odometry (wheel_frame -> base_link) is only the motion guess; ICP publishes the correction
         # icp_odom -> wheel_frame, so a robot pushing against a wall or slipping is pulled back by what the LiDAR sees.
         'frame_id': 'base_link', 'odom_frame_id': 'icp_odom', 'wait_for_transform': 0.2, 'expected_update_rate': 20.0,
@@ -45,7 +45,7 @@ def setup(context):
         'subscribe_scan': True, 'subscribe_scan_cloud': False, 'Reg/Force3DoF': 'true',
         'Icp/PointToPlane': 'false', 'Icp/Iterations': '50', 'Icp/VoxelSize': '0', 'Icp/Epsilon': '0.001',
         'Icp/MaxTranslation': '0.5', 'Icp/MaxCorrespondenceDistance': '0.1', 'Icp/OutlierRatio': '0.7',
-        'Icp/CorrespondenceRatio': '0.05', 'Odom/ScanKeyFrameThr': '0.9', 'OdomF2M/ScanSubtractRadius': '0.02',
+        'Icp/CorrespondenceRatio': '0.2', 'Icp/MaxRotation': '0.35', 'Odom/ScanKeyFrameThr': '0.9', 'OdomF2M/ScanSubtractRadius': '0.02',
         'OdomF2M/ScanMaxSize': '2000', 'OdomF2M/BundleAdjustment': 'false',
     }
     mapping = {
@@ -71,8 +71,8 @@ def setup(context):
     icp_topics = [('odom', '/icp_odom'), ('odom_info', '/icp_odom_info')]
     sensors = [('lidar/points', get('cloud_topic')), ('scan_cloud', get('cloud_topic')), ('imu', get('imu_topic'))]
     actions = [
-        Node(package='luemmelbot_nav', executable='wall_scan.py', output='screen', parameters=[sim, wall_scan], remappings=sensors),
-        Node(package='luemmelbot_nav', executable='hoehenkarte.py', output='screen', parameters=[sim, dict(mount=mount)]),
+        Node(package='luemmelbot_nav', executable='wall_scan', output='screen', parameters=[sim, wall_scan], remappings=sensors),
+        Node(package='luemmelbot_nav', executable='hoehenkarte', output='screen', parameters=[sim, dict(mount=mount)]),
         Node(package='rtabmap_odom', executable='icp_odometry', output='screen', parameters=[sim, icp],
              remappings=[('scan', '/wall_scan'), ('imu', get('imu_topic'))] + icp_topics),
         Node(package='rtabmap_slam', executable='rtabmap', output='screen', arguments=['-d'], parameters=[sim, mapping],

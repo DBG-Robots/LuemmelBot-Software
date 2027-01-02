@@ -94,6 +94,8 @@ class Autopilot(Node):
         msg.linear.x, msg.angular.z = float(v), float(w)
         if self.driver.rest < .02:
             self.driver, self.state, msg = None, 'am Ziel', Twist()
+        elif self.driver.failed:
+            self.driver, self.state, msg = None, 'hängt fest, angehalten', Twist()
         self.cmd.publish(msg)
 
     def report(self):

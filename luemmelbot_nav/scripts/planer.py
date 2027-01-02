@@ -3,8 +3,7 @@
 
 planer.py <Bahn> <Einstellung> <Seed> <0|1 Ziel>     rechnet den Weg und legt ihn ab
 """
-import hashlib, math, os, random, sys
-from concurrent.futures import ThreadPoolExecutor
+import ctypes, hashlib, math, random, sys
 from pathlib import Path
 
 import numpy as np
@@ -68,6 +67,15 @@ class Maze(Lane):
 
 
 
+def clearance(edges, X, Y, T, hull, room):
+    """Füllt room[x, y, Richtung] in src/raum.cpp."""
+    lib = ctypes.CDLL(str(Path(__file__).with_name('libraum.so')))
+    arrays = [np.ascontiguousarray(a, np.float32) for a in (edges, X, Y, T, hull)]
+    ptr = ctypes.POINTER(ctypes.c_float)
+    args = [x for a in arrays for x in (a.ctypes.data_as(ptr), len(a))]
+    lib.raum(*args, room.ctypes.data_as(ptr))
+
+
 class Policy:
     """Kürzester Weg zum Ziel aus jeder Lage (x, y, Richtung), Drehen auf Rohren ist teuer."""
     def __init__(self, lane, goal, tubes=(), rails=(), full=False):
@@ -99,26 +107,15 @@ class Policy:
         X, Y, T = (self.lo[i] + self.d[i] * np.arange(self.n[i]) for i in range(3))
         room, pipe, slant = np.empty((nx, ny, nt), np.float32), np.zeros((nx, ny, nt), bool), np.zeros((nx, ny, nt), np.float32)
         tube_pts = [(np.array(t['pos'])[:2] + np.linspace(-.5, .5, 12)[:, None] * t['length'] * np.array(t['R'])[:2, 2], np.array(t['R'])[:2, 2]) for t in tubes]
-        edges, Yf = lane.edges.astype(np.float32), Y.astype(np.float32)
-
-        def clearance(k):       # je Richtung eine Scheibe, numpy rechnet sie auf mehreren Kernen gleichzeitig
-            c, s = math.cos(T[k]), math.sin(T[k])
-            for i, x in enumerate(X.astype(np.float32)):
-                close = edges[np.abs(edges[:, 0] - x) < .35]     # weiter weg stößt nichts an
-                if not len(close):
-                    room[i, :, k] = .1
-                    continue
-                px, py = close[:, 0] - x, close[:, 1][None] - Yf[:, None]
-                u, v = np.abs(c * px + s * py), np.abs(c * py - s * px)
-                room[i, :, k] = np.minimum(*(np.maximum(u - hx, v - hy).min(1) for hx, hy in HULL))
+        clearance(lane.edges, X, Y, T, HULL, room)
+        for k, a in enumerate(T if tube_pts else ()):
+            c, s = math.cos(a), math.sin(a)
+            for i, x in enumerate(X):
                 for pts, axis in tube_pts:
                     px, py = pts[:, 0] - x, pts[:, 1][None] - Y[:, None]
                     on = ((np.abs(c * px + s * py) < .2) & (np.abs(c * py - s * px) < .14)).any(1)
                     pipe[i, on, k] = True
                     slant[i, on, k] = np.maximum(slant[i, on, k], abs(c * axis[0] + s * axis[1]))
-
-        with ThreadPoolExecutor(os.cpu_count()) as pool:
-            list(pool.map(clearance, range(nt)))
         # K-Rails senkrecht anfahren: rail = ein Rad liegt an, skew = wie schräg dazu, hit = dasselbe beim Auffahren vorwärts und rückwärts
         rail, skew = np.zeros((nx, ny, nt), bool), np.zeros((nx, ny, nt), np.float32)
         hit = {1: skew.copy(), -1: skew.copy()}
@@ -266,6 +263,9 @@ def steer(w):
     return math.copysign(min((abs(w) + SLIP * min(1, abs(w) / .2)) / GRIP, 2.5), w)     # kleine Korrekturen bleiben klein
 
 
+GIVE_UP = 8
+
+
 class Driver:
     """Fährt mit einer Policy ans Ziel und rüttelt sich frei, wenn es hängt. step() kommt mit 50 Hz."""
     def __init__(self, policy, noise):
@@ -273,6 +273,7 @@ class Driver:
         self.held, self.until, self.best, self.since = 0, 0.0, math.inf, None
         self.retries, self.shake, self.rest = 0, None, math.inf
         self.route, self.at, self.sign, self.deadline = None, 0, 0, 0.0
+        self.stuck, self.failed = 0, False      # so oft hintereinander ohne Fortschritt, dann gibt er auf
 
     def step(self, t, pose):
         """pose wie in Gazebo: x, y, z, Gierwinkel. Rückgabe: v, w als Fahrbefehl."""
@@ -281,6 +282,8 @@ class Driver:
 
     def move(self, t, pose):
         """Gewünschte Bewegung: v, w."""
+        if self.failed:
+            return 0.0, 0.0
         est = self.noise.update(pose) if self.noise else (pose[0], pose[1], pose[3])
         if self.since is None:
             self.since = t
@@ -290,13 +293,16 @@ class Driver:
                 return move
             self.shake, self.route = None, None
             self.best, self.since = self.policy.command(est)[2], t
-        v, w = self.follow(t, est)
+        v, w = self.crossover(est) if self.policy.across else self.follow(t, est)
         if self.rest < .02:
             return 0.0, 0.0
         if self.rest < self.best - .008:
-            self.best, self.since = self.rest, t
+            self.best, self.since, self.stuck = self.rest, t, 0
         elif t - self.since > 3.0:
-            self.retries += 1
+            self.retries, self.stuck = self.retries + 1, self.stuck + 1
+            if self.stuck > GIVE_UP:      # weiter zu rütteln bringt nichts und verdirbt die Karte
+                self.failed = True
+                return 0.0, 0.0
             if self.policy.rail.flat[self.policy.node(est)]:      # auf dem K-Rail nicht drehen
                 s = 1 if v >= 0 else -1
                 moves = [((-s * V, 0.0), .6), ((1.8 * s * V, 0.0), .7)][(self.retries - 1) % 2]
@@ -307,6 +313,21 @@ class Driver:
             self.shake = moves[0], t + moves[1]
             return moves[0]
         return v, w
+
+    def crossover(self, est):
+        """Über die gekreuzten Schrägen mit einem festen Manöver: Gasse halten, schräg hinüber, Gasse halten. Der Planer rechnet
+        flach und verkeilt sich dort, dieser Schwung wurde in der Simulation abgefahren."""
+        x, y, a = est
+        if self.policy.across < 0:          # zurück ist derselbe Weg, um 180 Grad gedreht
+            x, y, a = -x, -y, a + math.pi
+        if x < -.35 and y > 0:
+            heading, off = 0.0, y - .15
+        elif y > -.11:
+            heading, off = -math.radians(55), 0.0
+        else:
+            heading, off = 0.0, y + .15
+        self.rest = max(0.0, self.policy.goal[0] * self.policy.across - x)
+        return V, max(-W, min(W, 2.2 * norm(heading - a) - 6 * off))
 
     def follow(self, t, est):
         """Ein festgelegtes Wegstück ganz nachfahren. Sonst kippt der Plan mit jedem Millimeter zwischen zwei Manövern."""
@@ -387,7 +408,10 @@ def build(name, setting, seed):
 def plan(course, lane, goal):
     tubes = [i for i in course.items if i['kind'] == 'tube']
     rails = [i for i in course.items if i.get('rail')]
-    return Policy(lane, ends(course, lane)[goal], tubes, rails, course.name == 'labyrinth')
+    policy = Policy(lane, ends(course, lane)[goal], tubes, rails, course.name == 'labyrinth')
+    policy.goal = ends(course, lane)[goal]
+    policy.across = (1 if goal else -1) if course.name in ('ramps_crossover', 'sand_gravel') else 0
+    return policy
 
 
 if __name__ == '__main__':
