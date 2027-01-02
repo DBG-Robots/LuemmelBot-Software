@@ -6,8 +6,9 @@ Roboter (Treiber und Livox-Treiber laufen bereits):
   ros2 launch luemmelbot_nav nav.launch.py course:=k_rails cloud_topic:=/livox/lidar imu_topic:=/luemmelbot/imu \\
     wheel_frame:=odom cmd_topic:=/luemmelbot/cmd_vel lidar_frame:=livox_frame
 """
-import importlib.util, os, xml.etree.ElementTree as ET
+import importlib.util, math, os, xml.etree.ElementTree as ET
 
+import yaml
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
@@ -28,7 +29,11 @@ def release_mount(variant):
 
 def setup(context):
     get = lambda name: LaunchConfiguration(name).perform(context)
-    course = get('course')
+    bahn = {}
+    if get('bahn_datei'):       # von bahn_erkennen.py
+        with open(get('bahn_datei')) as f:
+            bahn = yaml.safe_load(f)
+    course = bahn.get('bahn', get('course'))
     sim = dict(use_sim_time=get('use_sim_time').lower() == 'true')
     mount = release_mount(get('robot'))
     icp = {
@@ -75,7 +80,9 @@ def setup(context):
                             arguments=[a for f, v in zip(flags, mount) for a in (f, str(v))] + ['--frame-id', 'base_link', '--child-frame-id', get('lidar_frame')]))
     if get('autopilot').lower() == 'true' and course not in ('terrain', 'flat'):
         actions.append(Node(package='luemmelbot_nav', executable='autopilot_node.py', name='autopilot', output='screen',
-                            parameters=[sim, dict(course=course, setting=get('setting'), seed=int(get('seed') or 1), cmd_topic=get('cmd_topic'))]))
+                            parameters=[sim, dict(course=course, setting=get('setting'), seed=int(bahn.get('anordnung', get('seed') or 1)), cmd_topic=get('cmd_topic'))
+                                        | ({f'start_{k}': float(v) for k, v in zip(('x', 'y'), (bahn['start']['x'], bahn['start']['y']))}
+                                           | dict(start_yaw=math.radians(bahn['start']['richtung'])) if bahn else {})]))
     if get('rviz').lower() == 'true':
         config = os.path.join(get_package_share_directory('luemmelbot_nav'), 'config', 'slam.rviz')
         actions.append(Node(package='rviz2', executable='rviz2', arguments=['-d', config], parameters=[sim]))
@@ -84,5 +91,5 @@ def setup(context):
 
 def generate_launch_description():
     defaults = dict(course='k_rails', setting='', seed='1', robot='wettbewerb', use_sim_time='false', cloud_topic='/lidar/points',
-                    imu_topic='/imu', wheel_frame='wheel_odom', cmd_topic='/cmd_vel', lidar_frame='', autopilot='true', rviz='false')
+                    imu_topic='/imu', wheel_frame='wheel_odom', cmd_topic='/cmd_vel', lidar_frame='', autopilot='true', rviz='false', bahn_datei='')
     return LaunchDescription([DeclareLaunchArgument(n, default_value=v) for n, v in defaults.items()] + [OpaqueFunction(function=setup)])

@@ -21,6 +21,20 @@ cd ~/ros2_ws && colcon build --packages-select luemmelbot_sim luemmelbot_nav
 | Rad-Odometrie (TF) | `wheel_odom` → `base_link` | `odom` → `base_link` |
 | Fahrbefehl | `/cmd_vel` | `/luemmelbot/cmd_vel` |
 
+## Bahn vorher abfahren
+
+Einmal mit SLAM durch die ganze Bahn fahren, dann die Bahndatei schreiben:
+
+```bash
+ros2 run luemmelbot_nav bahn_erkennen.py labyrinth -o labyrinth.yaml
+```
+
+Sie enthält die Startlage und beim Labyrinth die Stellung der Trennwände. Zum Wettbewerbslauf den Roboter wieder dort hinstellen, wo das Abfahren begonnen hat, und die Datei mitgeben:
+
+```bash
+ros2 launch luemmelbot_nav nav.launch.py bahn_datei:=labyrinth.yaml
+```
+
 ## Starten
 
 Simulation:
