@@ -92,7 +92,7 @@ class Autopilot(Node):
         msg = Twist()
         v, w = self.driver.step(self.get_clock().now().nanoseconds * 1e-9, self.pose)
         msg.linear.x, msg.angular.z = float(v), float(w)
-        if self.driver.rest < .005:
+        if self.driver.rest < .02:
             self.driver, self.state, msg = None, 'am Ziel', Twist()
         self.cmd.publish(msg)
 

@@ -83,7 +83,7 @@ class Policy:
         # im Labyrinth liegen die K-Rails kreuz und quer: senkrecht geht dort nirgends, also zügig drüber
         self.v, self.hit, self.spin = (.26, 6, 1.5) if full else (V, 60, 4)
         nx, ny, nt = n
-        name = hashlib.md5(lane.edges.round(3).tobytes() + repr((goal, HULL, self.steps, n, len(tubes), [(list(r['pos']), r['size'][0]) for r in rails], SKEW, KANTE, WHEELS, 7)).encode()).hexdigest()[:12]
+        name = hashlib.md5(lane.edges.round(3).tobytes() + repr((goal, HULL, self.steps, n, len(tubes), [(list(r['pos']), r['size'][0]) for r in rails], SKEW, KANTE, WHEELS, 8)).encode()).hexdigest()[:12]
         PLANS.mkdir(parents=True, exist_ok=True)
         store = PLANS / f'plan_{name}.npz'
         if not store.exists():
@@ -161,8 +161,8 @@ class Policy:
             rows.append(idx[good]); cols.append(idx[I, J, k2][good])
             costs.append((.3 * self.d[2] * tight * np.where(pipe, 12, np.where(rail, self.spin, 1)))[good])
         graph = coo_matrix((np.concatenate(costs), (np.concatenate(cols), np.concatenate(rows))), shape=(idx.size,) * 2).tocsr()     # umgedreht
-        turn = np.zeros(nt) if goal[2] is None else np.abs((T - goal[2] + math.pi) % (2 * math.pi) - math.pi)
-        aims = idx[(np.hypot(X[:, None, None] - goal[0], Y[None, :, None] - goal[1]) < .018) & (turn[None, None] < .1) & ok]
+        # am Ende reicht es, vor der Stirnwand anzukommen: wo in der Bahn und wie herum ist egal
+        aims = idx[(np.abs(X - goal[0]) < .025)[:, None, None] & (np.abs(Y - goal[1]) < lane.size['width'] / 2)[None, :, None] & ok]
         dist, pred, _ = dijkstra(graph, indices=aims, min_only=True, return_predecessors=True)
         dist = dist.reshape(nx, ny, nt)
         near = distance_transform_edt(~np.isfinite(dist), sampling=(1, self.d[1] / self.d[0], 1.2), return_distances=False, return_indices=True)
@@ -264,7 +264,7 @@ class Driver:
             v, w = 0.0, w if abs(w) > .3 else 0.0
         elif v and v * self.held <= 0:
             self.held, self.until = v, t + .8
-        if self.rest < .005:
+        if self.rest < .02:
             return 0.0, 0.0
         if self.rest < self.best - .008:
             self.best, self.since = self.rest, t
@@ -298,10 +298,10 @@ def ends(course, lane):
     """Erste und letzte Lage einer Runde, Fahrzeug längs zur Bahn."""
     if course.name == 'labyrinth':
         C = rmrc.DIM['maze_cell']
-        return (course.spawn['x'], course.spawn['y'], 0.0), (6 * C - .25, .5 * C - .02, 0.0)
+        return (.40, .5 * C, None), (6 * C - .25, .5 * C, None)
     if course.name == 'incline_center':          # gekippt, in der Draufsicht kürzer
         x, y = course.route[-1]
-        return (course.spawn['x'], course.spawn['y'], 0.0), (x, y, 0.0)
+        return (course.spawn['x'], course.spawn['y'], None), (x, y, None)
     W, far = lane.size['width'], lane.size['length'] - lane.size['overlap'] / 2
     x = far - .206 - .02
     if lane.size is rmrc.LARGE:
@@ -309,7 +309,12 @@ def ends(course, lane):
         x -= .01
     else:
         y = W / 2
-    return (-x, y, 0.0), (x, -y, 0.0)
+    return (-x, y, None), (x, -y, None)
+
+
+
+def arrived(pose, goal, lane, slack=.05):
+    return abs(pose[0] - goal[0]) < slack and abs(pose[1] - goal[1]) < lane.size['width'] / 2
 
 
 

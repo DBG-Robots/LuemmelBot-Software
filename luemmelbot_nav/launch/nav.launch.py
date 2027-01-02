@@ -52,6 +52,8 @@ def setup(context):
         'Icp/PointToPlaneK': '20', 'Icp/PointToPlaneRadius': '0', 'Icp/PointToPlane': 'true', 'Icp/Iterations': '10',
         'Icp/Epsilon': '0.001', 'Icp/MaxTranslation': '3', 'Icp/MaxCorrespondenceDistance': '0.5',
         'Icp/OutlierRatio': '0.7', 'Icp/CorrespondenceRatio': '0.2',
+        # 2 cm wie das Rauschen des LiDAR; unter 30 cm sieht er nur sich selbst, einzelne Ausreißer fliegen raus
+        'Grid/CellSize': '0.02', 'Grid/RangeMin': '0.3', 'Grid/NoiseFilteringRadius': '0.06', 'Grid/NoiseFilteringMinNeighbors': '3',
     }
     # in the 30 cm lanes only the lane itself counts: scenery seen over the 20 cm walls must not steer the scan matcher
     lane = course not in ('labyrinth', 'terrain', 'flat')

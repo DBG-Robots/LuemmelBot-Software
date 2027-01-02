@@ -19,14 +19,14 @@ Visualization Manager:
     - Class: rviz_default_plugins/LaserScan
       Name: Live 2D scan
       Enabled: true
-      Topic: {Value: /scan}
+      Topic: {Value: /wall_scan, Reliability Policy: Best Effort}
       Size (m): 0.02
     - Class: rviz_default_plugins/PointCloud2
       Name: 3D SLAM map
       Enabled: true
       Topic: {Value: /cloud_map}
-      Size (m): 0.03
-      Style: Squares
+      Size (m): 0.02
+      Style: Flat Squares
       Color Transformer: AxisColor
     - {Class: rviz_default_plugins/Map, Name: 2D SLAM map, Enabled: true, Topic: {Value: /map}}
   Tools:
