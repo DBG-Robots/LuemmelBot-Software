@@ -2,7 +2,7 @@
 """Höhenkarte aus dem LiDAR: je 2-cm-Zelle der Mittelwert aller Treffer, damit sich das Rauschen herausmittelt und
 K-Rails, Rampen und Boden sich unterscheiden.
 
-/bahn_cloud + /imu + TF map -> base_link  ->  /hoehenkarte (PointCloud2, z = Höhe über dem Boden am Start)
+/bahn_cloud (schon waagrecht, von wall_scan) + TF map -> base_link  ->  /hoehenkarte (PointCloud2, z = Höhe über dem Boden am Start)
 """
 import math
 
@@ -11,12 +11,12 @@ import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
-from sensor_msgs.msg import Imu, PointCloud2
+from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py import point_cloud2
 from std_msgs.msg import Header
 from tf2_ros import Buffer, TransformException, TransformListener
 
-from wall_scan import rotation, roll_pitch
+from wall_scan import rotation
 
 CELL, SIZE = .02, 1024          # 20 m, Start in der Mitte
 MIN_HITS = 5
@@ -29,16 +29,11 @@ class HeightMap(Node):
         self.offset, self.turn = np.array(mount[:3]), rotation(*mount[3:])
         self.sum, self.hits = np.zeros(SIZE * SIZE), np.zeros(SIZE * SIZE)
         self.floor = None           # Boden in Achsen von base_link beim Start
-        self.level = np.eye(3)
         self.tf = Buffer()
         TransformListener(self.tf, self)
         self.pub = self.create_publisher(PointCloud2, 'hoehenkarte', 1)
-        self.create_subscription(Imu, 'imu', self.on_imu, qos_profile_sensor_data)
         self.create_subscription(PointCloud2, 'bahn_cloud', self.on_cloud, qos_profile_sensor_data)
         self.create_timer(1.0, self.publish)
-
-    def on_imu(self, msg):
-        self.level = rotation(*roll_pitch(msg.orientation), 0.0)
 
     def on_cloud(self, msg):
         try:
@@ -47,7 +42,7 @@ class HeightMap(Node):
             return
         raw = point_cloud2.read_points_numpy(msg, field_names=('x', 'y', 'z'), skip_nans=True).astype(np.float64)
         raw = raw[np.isfinite(raw).all(axis=1)]
-        pts = (raw @ self.turn.T + self.offset) @ self.level.T
+        pts = raw @ self.turn.T + self.offset
         r = np.hypot(pts[:, 0], pts[:, 1])
         pts = pts[(r > .3) & (r < 2.0)]      # näher sieht er sich selbst, weiter weg wird die Höhe ungenau
         if len(pts) < 100:

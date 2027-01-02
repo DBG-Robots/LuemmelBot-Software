@@ -115,9 +115,13 @@ class WallScan(Node):
         raw = point_cloud2.read_points_numpy(msg, field_names=('x', 'y', 'z'), skip_nans=True)
         raw = raw[np.isfinite(raw).all(axis=1)]
         pts = raw.astype(np.float64) @ self.turn.T
-        high = pts[:, 2] + self.offset[2]
-        near = np.hypot(pts[:, 0] + self.offset[0], pts[:, 1] + self.offset[1]) <= self.far
-        self.cloud_pub.publish(point_cloud2.create_cloud_xyz32(msg.header, raw[(high <= self.top) & near & self.inside(pts)]))
+        # für die Karte ganz waagrecht gedreht: SLAM rechnet in der Ebene und kennt die Neigung nicht, ohne das wäre auf
+        # einer K-Rail oder Rampe der ferne Boden ein paar Zentimeter zu hoch und damit ein Hindernis
+        level = rotation(*self.rp, 0.0) if self.rp is not None else np.eye(3)
+        flat = (pts + self.offset) @ level.T - self.offset
+        near = np.hypot(flat[:, 0] + self.offset[0], flat[:, 1] + self.offset[1]) <= self.far
+        keep = (flat[:, 2] + self.offset[2] <= self.top) & near & self.inside(flat)
+        self.cloud_pub.publish(point_cloud2.create_cloud_xyz32(msg.header, flat[keep] @ self.turn))
         if self.tilt_compensation and self.rp is not None:
             droll, dpitch = self.rp - self.base
             if max(abs(droll), abs(dpitch)) > self.tilt_guard:

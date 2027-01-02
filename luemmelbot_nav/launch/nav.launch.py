@@ -72,8 +72,7 @@ def setup(context):
     sensors = [('lidar/points', get('cloud_topic')), ('scan_cloud', get('cloud_topic')), ('imu', get('imu_topic'))]
     actions = [
         Node(package='luemmelbot_nav', executable='wall_scan.py', output='screen', parameters=[sim, wall_scan], remappings=sensors),
-        Node(package='luemmelbot_nav', executable='hoehenkarte.py', output='screen', parameters=[sim, dict(mount=mount)],
-             remappings=[('imu', get('imu_topic'))]),
+        Node(package='luemmelbot_nav', executable='hoehenkarte.py', output='screen', parameters=[sim, dict(mount=mount)]),
         Node(package='rtabmap_odom', executable='icp_odometry', output='screen', parameters=[sim, icp],
              remappings=[('scan', '/wall_scan'), ('imu', get('imu_topic'))] + icp_topics),
         Node(package='rtabmap_slam', executable='rtabmap', output='screen', arguments=['-d'], parameters=[sim, mapping],
